@@ -231,7 +231,7 @@ class Mapper:
         if len(self.repositories) >= MAX_REPOSITORIES or depth > MAX_DEPTH:
             if 'REPOSITORIES' not in self.truncated:
                 self.truncated.append('REPOSITORIES')
-            self.lost_maps.add(parent if parent not in (None, '.') else '')
+            self.lost_maps.add(relative)  # the child left out: only what is below it went unread
             return
         here = os.path.join(self.root, relative) if relative else self.root
         try:
@@ -381,6 +381,8 @@ class Mapper:
                         unknown = unknown or 'STANDARDS_FILE_UNSAFE'
                     elif self.lost_map(target):
                         unknown = unknown or 'SUBMODULE_MAP_INCOMPLETE'
+                        self.problem('ROUTE_TARGET_UNVERIFIED', file=file, target=target,
+                                     submodule_map=self.lost_map(target))
                     else:
                         self.problem('ROUTE_TARGET_MISSING', file=file, target=target)
         ranked.extend((place[0], place[1], target) for target, place in routed.items())

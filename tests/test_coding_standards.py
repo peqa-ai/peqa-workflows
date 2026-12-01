@@ -415,6 +415,34 @@ class ResolveTests(Fixture):
         self.assertEqual([item['title'] for item in output['files'][0]['sections']], ['General'])
         self.assertEqual(self.by_path(output)['api/a.py']['standards'], ['CODING_STANDARDS.md', 'pkg.md'])
 
+    def test_repository_cap_marks_the_child_left_out_not_its_parent(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('coding_standards_capped', SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.MAX_REPOSITORIES = 2  # the root and mod0 fit; mod1 is left out
+        parent = self.repo('parent', {'AGENTS.md': 'CODING_STANDARDS.md', 'CODING_STANDARDS.md':
+                                      '# P\n| `docs/` | `docs/ausente.md` | x | y |\n'})
+        for name in ('mod0', 'mod1'):
+            self.git(parent, 'submodule', 'add', '-q', str(self.repo(name, {})), name)
+        output = module.resolve(str(parent), ['docs/x.md', 'mod1/a.py'])
+        paths = {entry['path']: entry for entry in output['paths']}
+        self.assertEqual(paths['mod1/a.py']['unknown'], 'SUBMODULE_MAP_INCOMPLETE')
+        self.assertNotIn('unknown', paths['docs/x.md'])
+        self.assertIn({'code': 'ROUTE_TARGET_MISSING', 'file': 'CODING_STANDARDS.md', 'target': 'docs/ausente.md'},
+                      output['problems'])
+
+    def test_folder_standard_row_into_a_lost_map_names_its_file_and_target(self):
+        manifest = '[submodule "pad"]\n\tpath = pad\n' + '#' * (256 * 1024) + '\n[submodule "child"]\n\tpath = child\n'
+        mid = self.repo('mid', {'.gitmodules': manifest})
+        top = self.repo('top', {'AGENTS.md': 'CODING_STANDARDS.md',
+                                'pkg/CODING_STANDARDS.md': '# Pkg\n| `api/` | `mid/child/rules.md` | x | y |\n'})
+        self.git(top, 'submodule', 'add', '-q', str(mid), 'pkg/mid')
+        output = self.resolve(top, 'pkg/api/a.py')
+        self.assertIn({'code': 'ROUTE_TARGET_UNVERIFIED', 'file': 'pkg/CODING_STANDARDS.md',
+                       'target': 'pkg/mid/child/rules.md', 'submodule_map': 'pkg/mid'}, output['problems'])
+        self.assertEqual(self.by_path(output)['pkg/api/a.py']['unknown'], 'SUBMODULE_MAP_INCOMPLETE')
+
     def test_a_cut_line_input_keeps_a_last_line_that_ended_inside_the_cap(self):
         repo = self.repo('solo', {'AGENTS.md': 'CODING_STANDARDS.md', 'src/CODING_STANDARDS.md': '# S\n'})
         cap = 4 * 1024 * 1024

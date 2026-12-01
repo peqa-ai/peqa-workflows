@@ -324,6 +324,22 @@ class ReviewChecksTests(unittest.TestCase):
         self.assertFalse(scope['coverage']['complete'])
         self.assertNotIn('outside secret', json.dumps(scope))
 
+    def test_publishable_render_keeps_validated_urls_and_relative_paths(self):
+        report = self.report()
+        report['trace']['pr_url'] = 'https://github.com/demo/app/pull/35'
+        report['reason'] = 'Ver /app/data y src/app/file.py.'
+        report['findings'] = [{'id': 'S1', 'material': False, 'status': 'open', 'evidence': 'x',
+                               'path': 'src/app/file.py', 'line': 3}]
+        published = self.cli('render', '--language', 'es', '--local-root', '/app', report=report).stdout
+        self.assertIn('https://github.com/demo/app/pull/35', published)
+        self.assertIn('`src/app/file.py:3`', published)
+        self.assertIn('src/app/file\\.py', published, 'a relative path in free text is not the root')
+        self.assertNotIn('/app/data', published)
+        home = os.path.expanduser('~')
+        report['reason'] = f'Ver {home}/proyecto/a.txt.'
+        tilde = self.cli('render', '--language', 'es', '--local-root', '~/proyecto', report=report).stdout
+        self.assertNotIn(home.replace('-', '\\-').replace('.', '\\.'), tilde)
+
     def test_publishable_render_removes_the_root_before_escaping(self):
         report = self.report()
         root = str(self.repo)

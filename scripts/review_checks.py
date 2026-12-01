@@ -763,6 +763,10 @@ def _header_model_summary(trace, es):
     return '; '.join(_escape(item) for item in trace['models'])
 
 
+# Fields the validator already holds to a PR URL or a path relative to the checkout.
+VALIDATED_LOCATIONS = ('pr_url', 'path', 'file', 'cwd')
+
+
 def _redact_root(value, local_root):
     """Every string in the record with the checkout root removed, before any Markdown escape.
 
@@ -771,12 +775,18 @@ def _redact_root(value, local_root):
     """
     if not local_root:
         return value
-    prefixes = sorted({candidate.rstrip('/') for candidate in (os.path.abspath(local_root), os.path.realpath(local_root))
+    expanded = os.path.expanduser(local_root)  # a literal ~ would otherwise resolve under the cwd
+    prefixes = sorted({candidate.rstrip('/') for candidate in (os.path.abspath(expanded), os.path.realpath(expanded))
                        if len(candidate.rstrip('/')) > 1}, key=len, reverse=True)
-    patterns = [re.compile(''.join(r'\s+' if run.isspace() else re.escape(run) for run in re.findall(r'\s+|\S', prefix))
-                           + r'(?:(/)|(?![A-Za-z0-9_-]))') for prefix in prefixes]
+    # The root must start a path (not the end of src/app or of a URL), and it ends at a slash or where
+    # no name character follows; a closing underscore also ends it, while /app_old does not.
+    patterns = [re.compile(r'(?<![^\W_])(?<![./-])' +
+                           ''.join(r'\s+' if run.isspace() else re.escape(run) for run in re.findall(r'\s+|\S', prefix))
+                           + r'(?:(/)|(?![A-Za-z0-9-]|_[A-Za-z0-9-]))') for prefix in prefixes]
 
-    def clean(item):
+    def clean(item, key=None):
+        if key in VALIDATED_LOCATIONS:
+            return item  # the PR URL and relative paths were validated; redacting could only corrupt them
         if isinstance(item, str):
             for pattern in patterns:
                 item = pattern.sub(lambda match: '' if match.group(1) else '<repo>', item)
@@ -784,7 +794,7 @@ def _redact_root(value, local_root):
         if isinstance(item, list):
             return [clean(entry) for entry in item]
         if isinstance(item, dict):
-            return {key: clean(entry) for key, entry in item.items()}
+            return {name: clean(entry, name) for name, entry in item.items()}
         return item
     return clean(value)
 

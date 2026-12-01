@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -468,6 +469,43 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
         result = self.payload([self.finding(path='src/auth.py', line=13,
                                             standard={'file': 'a/CODING_STANDARDS.md', 'section': '*Obligatoria*'})])
         self.assertIn('§ `*Obligatoria*`', result['orca_notes'][0])
+
+    def test_a_short_root_only_matches_where_a_path_starts(self):
+        summary = 'PR https://github.com/demo/app/pull/35, archivo src/app/file.py y ruta /app/x.py.'
+        finding = self.finding(path='src/auth.py', line=13, evidence='Lee src/app/file.py desde /app/data.')
+        result = self.payload([finding, dict(finding, id='F2', line=88, path='src/billing.py')],
+                              summary=summary, local_root='/app')
+        body = result['payload']['body']
+        self.assertIn('https://github.com/demo/app/pull/35', body)
+        self.assertIn('src/app/file.py', body)
+        self.assertNotIn('/app/x.py', body)
+        for text in (result['payload']['comments'][0]['body'], *result['orca_notes']):
+            self.assertIn('src/app/file.py', text)
+            self.assertNotIn('/app/data', text)
+
+    def test_root_between_underscores_and_other_volumes_are_caught(self):
+        root = '/Volumes/D/mi repo'
+        finding = self.finding(path='src/auth.py', line=13, evidence=f'Abrir _{root}_ hoy.')
+        result = self.payload([finding], summary=f'Ver _{root}_ hoy.', local_root=root)
+        for text in (result['payload']['body'], result['payload']['comments'][0]['body'], *result['orca_notes']):
+            self.assertNotIn('/Volumes/D', text)
+        self.assertNotIn('<repo>', self.payload([], summary='Ver /app_old/x.', local_root='/app')['payload']['body'])
+        other = self.payload([], summary='Copia en /Volumes/Otro/x.txt')['local_path_hits']
+        self.assertEqual(other, ['/Volumes/Otro/x.txt'])
+
+    def test_a_literal_tilde_root_is_expanded_before_matching(self):
+        home = os.path.expanduser('~')
+        summary = f'Ver {home}/proyecto/a.py'
+        body = self.payload([], summary=summary, local_root='~/proyecto')['payload']['body']
+        self.assertNotIn(home, body)
+
+    def test_a_lone_backtick_in_the_evidence_cannot_reopen_the_rule(self):
+        finding = self.finding(path='src/auth.py', line=13, evidence='Usa ` sin cerrar',
+                               standard={'file': 'a/CODING_STANDARDS.md', 'section': '*Obligatoria*'})
+        note = self.payload([finding])['orca_notes'][0]
+        self.assertLess(note.index('§ `*Obligatoria*`'), note.index('Usa `'))
+        outside = self.payload([dict(finding, line=88, path='src/billing.py')])['payload']['body']
+        self.assertLess(outside.index('§ `*Obligatoria*`'), outside.index('Usa `'))
 
     def test_hunk_content_that_looks_like_a_header_stays_content(self):
         diff = (

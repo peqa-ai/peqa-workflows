@@ -26,7 +26,7 @@ MAX_GITHUB_BODY_CHARS = 65536
 SEVERITIES = ('critical', 'high', 'medium', 'low')
 FINDING_STATUSES = ('open', 'resolved', 'dismissed')
 FINDING_TEXT_FIELDS = ('conditions', 'impact', 'minimal_fix', 'visible_flow', 'adjudication')
-LOCAL_PATH_RE = re.compile(r'(?<![\w.:/~-])(?:/(?:Users|home|private|tmp|var/folders)/|~/)[^\s`)\]>"\']*')
+LOCAL_PATH_RE = re.compile(r'(?<![\w.:/~-])(?:/(?:Users|home|private|tmp|var/folders|Volumes)/|~/)[^\s`)\]>"\']*')
 
 MODELS = {
     'astra-6.2': {
@@ -479,7 +479,8 @@ def _local_root_prefixes(local_root: str | None) -> list[str]:
     if not local_root or not isinstance(local_root, str):
         return []
     prefixes = set()
-    for candidate in (os.path.abspath(local_root), os.path.realpath(local_root)):
+    expanded = os.path.expanduser(local_root)  # a literal ~ would otherwise resolve under the cwd
+    for candidate in (os.path.abspath(expanded), os.path.realpath(expanded)):
         candidate = candidate.rstrip('/')
         if len(candidate) > 1:
             prefixes.add(candidate)
@@ -507,8 +508,12 @@ def _root_pattern(prefix: str) -> str:
 def _sanitize_local_root(text: str, local_root: str | None) -> str:
     cleaned = text
     for prefix in _local_root_prefixes(local_root):
-        # The lookahead keeps /work/app from matching inside /work/app-old, escaped or not.
-        cleaned = re.sub(_root_pattern(prefix) + r'(?:(\\?/)|(?!\\?[A-Za-z0-9_-]))',
+        # The root must start a path: /app is not the end of src/app or of a URL. It ends at a slash
+        # or where no name character follows; a closing underscore (Markdown emphasis) also ends it,
+        # while /app_old or /app-old do not. Each check allows a Markdown escape.
+        # Before it: no letter or digit (an opening underscore is emphasis), no '.', '/', '\\' or '-'.
+        cleaned = re.sub(r'(?<![^\W_])(?<![./\\-])' + _root_pattern(prefix) +
+                         r'(?:(\\?/)|(?!\\?[A-Za-z0-9-]|\\?_\\?[A-Za-z0-9-]))',
                          lambda match: '' if match.group(1) else '<repo>', cleaned)
     return cleaned
 
@@ -524,8 +529,8 @@ def _redact_finding(finding: dict, local_root: str | None) -> dict:
         if isinstance(item.get(key), str):
             item[key] = _sanitize_local_root(item[key], local_root)
     if isinstance(item.get('standard'), dict):
-        item['standard'] = {key: _sanitize_local_root(value, local_root) if isinstance(value, str) else value
-                            for key, value in item['standard'].items()}
+        # The file is a validated relative path: only the free-text section is redacted.
+        item['standard'] = dict(item['standard'], section=_sanitize_local_root(item['standard']['section'], local_root))
     return item
 
 
@@ -602,14 +607,15 @@ def _format_inline_body(finding: dict, language: str = 'es') -> str:
 
 
 def _format_orca_note_text(finding: dict) -> str:
-    fid = finding['id']
+    fid = finding['id'].replace('`', '\\`')  # a label: a backtick in it must not open a code span
     severity = finding.get('severity')
-    prefix = f'[{fid}' + (f'/{severity}' if severity else '') + '] '
-    text = prefix + finding['evidence'].strip()
+    text = f'[{fid}' + (f'/{severity}' if severity else '') + '] '
     if finding.get('standard'):
-        # Orca publishes each note as a GitHub inline comment: the rule goes as folded inline code.
+        # Orca publishes each note as a GitHub inline comment: the rule goes as folded inline code, and
+        # before the evidence, so a lone backtick in free text cannot pair with its fences.
         standard = finding['standard']
-        text += f" Rule: {_literal(_one_line(standard['file']))} § {_literal(_one_line(standard['section']))}"
+        text += f"Rule: {_literal(_one_line(standard['file']))} § {_literal(_one_line(standard['section']))}. "
+    text += finding['evidence'].strip()
     if finding.get('minimal_fix'):
         text += ' Fix: ' + finding['minimal_fix'].strip()
     return _one_line(text)
@@ -705,9 +711,12 @@ def build_pr_review_payload(
             if item.get('path') and item.get('line'):
                 location = f"{item['path']}:{item['line']}"
             sev = f" ({item['severity']})" if item.get('severity') else ''
-            text = f"- **{item['id']}**{sev} `{location}`: {_one_line(item['evidence'])}"
+            label = item['id'].replace('`', '\\`')
+            text = f"- **{label}**{sev} {_literal(location)}"
             if _rule_text(item):
-                text += f" — {'Regla' if es else 'Rule'}: {_rule_text(item)}"
+                # Before the evidence, so a lone backtick in free text cannot pair with the rule's fences.
+                text += f" ({'Regla' if es else 'Rule'}: {_rule_text(item)})"
+            text += f": {_one_line(item['evidence'])}"
             if item.get('minimal_fix'):
                 label = 'Corrección mínima' if es else 'Minimal fix'
                 text += f" — {label}: {_one_line(item['minimal_fix'])}"
