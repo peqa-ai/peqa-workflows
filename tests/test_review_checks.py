@@ -340,6 +340,15 @@ class ReviewChecksTests(unittest.TestCase):
         tilde = self.cli('render', '--language', 'es', '--local-root', '~/proyecto', report=report).stdout
         self.assertNotIn(home.replace('-', '\\-').replace('.', '\\.'), tilde)
 
+    def test_publishable_render_redacts_the_root_in_file_uris_and_short_options(self):
+        report = self.report()
+        report['reason'] = 'Captura en file:///app/out/index.html; compila con cc -I/app/inc.'
+        report['trace']['pr_url'] = 'https://github.com/demo/app/pull/35'
+        published = self.cli('render', '--language', 'es', '--local-root', '/app', report=report).stdout
+        self.assertNotIn('/app/out', published)
+        self.assertNotIn('/app/inc', published)
+        self.assertIn('https://github.com/demo/app/pull/35', published)
+
     def test_publishable_render_removes_the_root_before_escaping(self):
         report = self.report()
         root = str(self.repo)

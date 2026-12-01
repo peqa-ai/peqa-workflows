@@ -26,7 +26,12 @@ MAX_GITHUB_BODY_CHARS = 65536
 SEVERITIES = ('critical', 'high', 'medium', 'low')
 FINDING_STATUSES = ('open', 'resolved', 'dismissed')
 FINDING_TEXT_FIELDS = ('conditions', 'impact', 'minimal_fix', 'visible_flow', 'adjudication')
-LOCAL_PATH_RE = re.compile(r'(?<![\w.:/~-])(?:/(?:Users|home|private|tmp|var/folders|Volumes)/|~/)[^\s`)\]>"\']*')
+# A path start: after nothing path-like, after a file:// scheme or after a short option glued to it (-I/x).
+LOCAL_PATH_RE = re.compile(r'(?:(?<![\w.:/~-])|(?<=file://)|(?<=(?:^|(?<=\s))-[A-Za-z]))'
+                           r'(?:/(?:Users|home|private|tmp|var/folders|Volumes)/|~/)[^\s`)\]>"\']*')
+# Where a root may start in free text: after no letter, digit, '.', '/', '\\' or '-' (an opening underscore
+# is emphasis), or right after file:// or a short option glued to the path (-I/root, escaped \\-I/root).
+ROOT_START = r'(?:(?<=file://)|(?<=(?:^|(?<=\s))-[A-Za-z])|(?<=(?:^|(?<=\s))\\-[A-Za-z])|(?<![^\W_])(?<![./\\-]))'
 
 MODELS = {
     'astra-6.2': {
@@ -512,7 +517,7 @@ def _sanitize_local_root(text: str, local_root: str | None) -> str:
         # or where no name character follows; a closing underscore (Markdown emphasis) also ends it,
         # while /app_old or /app-old do not. Each check allows a Markdown escape.
         # Before it: no letter or digit (an opening underscore is emphasis), no '.', '/', '\\' or '-'.
-        cleaned = re.sub(r'(?<![^\W_])(?<![./\\-])' + _root_pattern(prefix) +
+        cleaned = re.sub(ROOT_START + _root_pattern(prefix) +
                          r'(?:(\\?/)|(?!\\?[A-Za-z0-9-]|\\?_\\?[A-Za-z0-9-]))',
                          lambda match: '' if match.group(1) else '<repo>', cleaned)
     return cleaned

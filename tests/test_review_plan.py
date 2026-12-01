@@ -507,6 +507,26 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
         outside = self.payload([dict(finding, line=88, path='src/billing.py')])['payload']['body']
         self.assertLess(outside.index('§ `*Obligatoria*`'), outside.index('Usa `'))
 
+    def test_root_after_a_file_uri_or_a_glued_short_option_is_redacted(self):
+        root = '/Users/ana/proyecto-x'
+        texts = (f'Captura en file://{root}/out/index.html', f'Compila con cc -I{root}/inc -L{root}/lib')
+        for text in texts:
+            with self.subTest(text=text):
+                finding = self.finding(path='src/auth.py', line=13, evidence=text)
+                result = self.payload([finding, dict(finding, id='F2', line=88, path='src/billing.py')],
+                                      summary=text, local_root=root)
+                for published in (result['payload']['body'], result['payload']['comments'][0]['body'],
+                                  *result['orca_notes']):
+                    self.assertNotIn('proyecto-x', published)
+        # L4 still holds: a root that only ends another path or a URL is left alone.
+        body = self.payload([], summary='https://github.com/demo/app/pull/35 y src/app/file.py',
+                            local_root='/app')['payload']['body']
+        self.assertIn('https://github.com/demo/app/pull/35 y src/app/file.py', body)
+
+    def test_detector_sees_local_paths_inside_file_uris_and_short_options(self):
+        hits = self.payload([], summary='Ver file:///Users/ana/x.html y cc -I/Volumes/D/inc')['local_path_hits']
+        self.assertEqual(hits, ['/Users/ana/x.html', '/Volumes/D/inc'])
+
     def test_hunk_content_that_looks_like_a_header_stays_content(self):
         diff = (
             'diff --git a/a.c b/a.c\n--- a/a.c\n+++ b/a.c\n'

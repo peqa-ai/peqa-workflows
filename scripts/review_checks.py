@@ -780,7 +780,9 @@ def _redact_root(value, local_root):
                        if len(candidate.rstrip('/')) > 1}, key=len, reverse=True)
     # The root must start a path (not the end of src/app or of a URL), and it ends at a slash or where
     # no name character follows; a closing underscore also ends it, while /app_old does not.
-    patterns = [re.compile(r'(?<![^\W_])(?<![./-])' +
+    # Also right after file:// or a short option glued to the path (-I/root), where '/' or a letter precede it.
+    start = r'(?:(?<=file://)|(?<=(?:^|(?<=\s))-[A-Za-z])|(?<![^\W_])(?<![./-]))'
+    patterns = [re.compile(start +
                            ''.join(r'\s+' if run.isspace() else re.escape(run) for run in re.findall(r'\s+|\S', prefix))
                            + r'(?:(/)|(?![A-Za-z0-9-]|_[A-Za-z0-9-]))') for prefix in prefixes]
 
