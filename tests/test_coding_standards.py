@@ -260,6 +260,63 @@ class ResolveTests(Fixture):
         self.assertIn({'code': 'SUBMODULE_NOT_ROUTED', 'file': 'CODING_STANDARDS.md', 'submodule': 'services/api'},
                       output['problems'], 'a shared prefix is not a row for the child')
 
+    def test_moved_gitlink_of_an_unreadable_child_is_unknown(self):
+        outside = self.repo('outside', {'CODING_STANDARDS.md': '# Ajeno\n'})
+        parent = self.repo('parent', {'.gitmodules': '[submodule "api"]\n\tpath = api\n\turl = ../outside\n'})
+        os.symlink(self.root / 'missing', parent / 'api')
+        for path in ('api', 'api/a.py'):
+            with self.subTest(path=path):
+                output = self.resolve(parent, path)
+                self.assertEqual(output['state'], 'unknown')
+                self.assertEqual(self.by_path(output)[path]['submodule'], 'api')
+
+    def test_moved_gitlink_of_an_absent_child_is_unknown(self):
+        absent = self.platform()
+        self.git(absent, 'submodule', 'deinit', '-q', '-f', 'services/api')
+        self.assertEqual(self.resolve(absent, 'services/api')['state'], 'unknown')
+
+    def test_lost_coverage_is_unknown_not_none(self):
+        repo = self.repo('solo', {'deep/CODING_STANDARDS.md': '# Hondo\n', 'AGENTS.md': 'CODING_STANDARDS.md'})
+        code, output = self.run_helper(repo, '--paths-from', '-', stdin='x.py\n' * 2000 + 'deep/a.py\n')
+        self.assertEqual(code, 0)
+        self.assertEqual(output['truncated'], ['PATHS'])
+        self.assertEqual(output['state'], 'unknown')
+        broken = self.repo('broken', {'.gitmodules': '[submodule "x"\n\tpath = x\n'})
+        output = self.resolve(broken, 'a.py')
+        self.assertIn({'code': 'GITMODULES_UNREADABLE', 'repository': '.'}, output['problems'])
+        self.assertEqual(output['state'], 'unknown')
+
+    def test_gitmodules_behind_a_symlink_is_not_read(self):
+        outside = self.root / 'outside.ini'
+        outside.write_text('[submodule "x"]\n\tpath = x\n', encoding='utf-8')
+        repo = self.repo('solo', {})
+        os.symlink(outside, repo / '.gitmodules')
+        output = self.resolve(repo)
+        self.assertIn({'code': 'GITMODULES_UNREADABLE', 'repository': '.'}, output['problems'])
+        self.assertEqual([item['path'] for item in output['repositories']], ['.'])
+
+    def test_folder_file_stays_after_a_routed_root_file(self):
+        repo = self.repo('mono', {'AGENTS.md': 'CODING_STANDARDS.md',
+                                  'CODING_STANDARDS.md': '# P\n| `contracts/` | `CODING_STANDARDS.md` | OpenAPI | x |\n',
+                                  'contracts/CODING_STANDARDS.md': '# Contratos\n'})
+        self.assertEqual(self.by_path(self.resolve(repo, 'contracts/a.yaml'))['contracts/a.yaml']['standards'],
+                         ['CODING_STANDARDS.md', 'contracts/CODING_STANDARDS.md'])
+
+    def test_null_mode_keeps_literal_posix_names_and_json_stays_ascii(self):
+        repo = self.repo('solo', {'AGENTS.md': 'CODING_STANDARDS.md'})
+        for folder in (' Gente', 'a\\b'):
+            (repo / folder).mkdir()
+            (repo / folder / 'CODING_STANDARDS.md').write_text('# X\n', encoding='utf-8')
+        code, output = self.run_helper(repo, '--paths-from', '-', '--null', stdin=' Gente/app.py\0a\\b/c.py\0')
+        self.assertEqual(code, 0)
+        self.assertEqual([entry['standards'] for entry in output['paths']],
+                         [[' Gente/CODING_STANDARDS.md'], ['a\\b/CODING_STANDARDS.md']])
+        result = subprocess.run([sys.executable, '-I', str(SCRIPT), 'resolve', '--repo', str(repo), '--paths-from', '-',
+                                 '--null'], input=b'caf\xff.py\0', capture_output=True, timeout=60, env=GIT_ENV)
+        self.assertEqual(result.returncode, 0)
+        result.stdout.decode('ascii')
+        self.assertEqual(json.loads(result.stdout)['paths'][0]['unknown'], 'NO_STANDARDS')
+
     def test_outside_a_repository_is_a_fixed_error(self):
         plain = self.root / 'plain'
         plain.mkdir()

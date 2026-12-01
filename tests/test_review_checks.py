@@ -337,7 +337,7 @@ class ReviewChecksTests(unittest.TestCase):
         rows = [line for line in spanish.splitlines() if line.startswith('| ') and '---' not in line][1:]
         self.assertTrue(rows[0].startswith('| Requisitos acordados'))
         self.assertTrue(rows[1].startswith('| Estándares del proyecto | Cumple'))
-        self.assertIn('  - Regla: `services/api/CODING_STANDARDS.md` § Errores', spanish)
+        self.assertIn('  - Regla: `services/api/CODING_STANDARDS.md` § `Errores`', spanish)
         self.assertIn('| Project standards | Met', self.cli('render', '--language', 'en', report=report).stdout)
         # An open mandatory rule violation fails the standards criterion and the minimums.
         finding['status'] = 'open'
@@ -345,7 +345,7 @@ class ReviewChecksTests(unittest.TestCase):
         report['minimums'], report['recommendation'] = 'not_met', 'changes_required'
         self.assertEqual(self.validate(report), {'valid': True, 'errors': []})
         # The axis cannot say met, or not applicable, next to an open mandatory rule violation.
-        for status in ('met', 'not_applicable'):
+        for status in ('met', 'not_applicable', 'not_verified'):
             report['criteria']['standards']['status'] = status
             self.assertIn('STANDARDS_CONTRADICTION', self.validate(report, ok=False)['errors'])
         finding['material'] = False

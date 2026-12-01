@@ -606,10 +606,10 @@ def validate_report(report, repo):
                 error('STANDARDS_CRITERION_REQUIRED')
             else:
                 identifiers.add(item['id'])
-        # An open mandatory rule violation and a standards axis that says met or not applicable cannot both hold.
+        # An open mandatory rule violation makes the standards axis not_met, whatever else is pending.
         standards_status = criteria.get('standards', {}).get('status') if type(criteria) is dict and type(
             criteria.get('standards')) is dict else None
-        if standards_status in ('met', 'not_applicable') and any(
+        if standards_status in ('met', 'not_applicable', 'not_verified') and any(
                 type(item) is dict and item.get('standard') and item.get('material') is True and
                 item.get('status') == 'open' for item in findings):
             error('STANDARDS_CONTRADICTION')
@@ -844,7 +844,7 @@ def render_report(report, repo, language=None):
         lines.append('- ' + _escape(item['id']) + ': ' + item['status'] + tag_text + loc + '. ' + _escape(item['evidence']))
         if item.get('standard'):
             lines.append('  - ' + ('Regla' if es else 'Rule') + ': ' + _code(item['standard']['file']) + ' § ' +
-                         _escape(item['standard']['section']))
+                         _code(item['standard']['section']))
         detail_labels = (
             ('conditions', 'Condiciones', 'Conditions'),
             ('impact', 'Impacto', 'Impact'),

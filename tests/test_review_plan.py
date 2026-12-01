@@ -387,14 +387,25 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
         outside = self.finding(id='F2', path='src/billing.py', line=88, standard=rule)
         result = self.payload([inline, outside])
         comment = result['payload']['comments'][0]['body']
-        self.assertIn('**Regla:** `services/api/CODING_STANDARDS.md` § Errores', comment)
-        self.assertIn('Regla: `services/api/CODING_STANDARDS.md` § Errores', result['payload']['body'])
+        self.assertIn('**Regla:** `services/api/CODING_STANDARDS.md` § `Errores`', comment)
+        self.assertIn('Regla: `services/api/CODING_STANDARDS.md` § `Errores`', result['payload']['body'])
         self.assertIn('Rule: services/api/CODING_STANDARDS.md § Errores', result['orca_notes'][0])
-        hostile = self.finding(path='src/auth.py', line=13,
-                               standard={'file': 'a/CODING_STANDARDS.md', 'section': '[Tipos](#t) ![x](http://e/x.png)'})
-        body = self.payload([hostile])['payload']['comments'][0]['body']
-        self.assertNotIn('](', body.replace('\\](', ''), 'a heading cannot become a link or an image')
-        self.assertIn('\\[Tipos\\]', body)
+        # A heading goes as inline code: no link, image, strikethrough or mention once GitHub renders it.
+        for section in ('[Tipos](#t) ![x](http://e/x.png)', '~~Obsoleto~~ @equipo', 'Usa `any` ``nunca``'):
+            hostile = self.finding(path='src/auth.py', line=13,
+                                   standard={'file': 'a/CODING_STANDARDS.md', 'section': section})
+            for body in (self.payload([hostile])['payload']['comments'][0]['body'],
+                         self.payload([dict(hostile, line=88, path='src/billing.py')])['payload']['body']):
+                rule = body.split('§ ', 1)[1].split('\n', 1)[0]
+                fence = rule[:len(rule) - len(rule.lstrip('`'))]
+                self.assertTrue(fence, rule)
+                self.assertIn(section, rule)
+                self.assertNotIn(fence, section, 'the fence is longer than any backtick run in the heading')
+        # The local root inside a cited heading is still redacted, because nothing escapes it first.
+        rooted = self.finding(path='src/auth.py', line=13,
+                              standard={'file': 'a/CODING_STANDARDS.md', 'section': 'Rutas en /tmp/work-space.v2/src'})
+        body = self.payload([rooted], local_root='/tmp/work-space.v2')['payload']['comments'][0]['body']
+        self.assertNotIn('/tmp/work-space.v2', body)
         english = self.payload([inline], language='en')['payload']['comments'][0]['body']
         self.assertIn('**Rule:** `services/api/CODING_STANDARDS.md`', english)
         for bad in ({'file': '../fuera.md', 'section': 'X'}, {'file': 'a.md'}, 'a.md § X',

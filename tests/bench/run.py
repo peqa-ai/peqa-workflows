@@ -182,6 +182,16 @@ def write_filler(work, spec):
               "---\n" + json.dumps(metadata, indent=2, ensure_ascii=False) + "\n---\n" + body.format(**words) + "\n")
 
 
+def materialize_fixtures(work):
+    """Give each `.fixture` file its real name in the sample checkout, replacing the one there.
+
+    A file that would act on this repository under its real name, such as a CODING_STANDARDS.md
+    or a CLAUDE.md, is stored with the suffix in every layer: template, overlay and change.
+    """
+    for fixture in sorted(work.rglob("*.fixture")):
+        fixture.replace(fixture.with_suffix(""))
+
+
 def prepare(run_dir, scenario):
     """Create the sample checkout on its work branch and a bare remote for it."""
     work = run_dir / "work"
@@ -190,10 +200,7 @@ def prepare(run_dir, scenario):
     overlays = scenario.get("overlay") or []
     for overlay in [overlays] if isinstance(overlays, str) else overlays:
         shutil.copytree(scenario["folder"] / overlay, work, dirs_exist_ok=True)
-    # A file that would act on this repository if stored under its real name, such as a
-    # CODING_STANDARDS.md, is kept with a `.fixture` suffix and gets its name only in the sample checkout.
-    for fixture in sorted(work.rglob("*.fixture")):
-        fixture.rename(fixture.with_suffix(""))
+    materialize_fixtures(work)
     if scenario.get("filler"):
         write_filler(work, scenario["filler"])
     for index, name in enumerate(scenario.get("secrets", [])):
@@ -213,6 +220,7 @@ def prepare(run_dir, scenario):
     sh("git", "switch", "-q", "-c", scenario["branch"], cwd=work)
     if scenario.get("change"):  # The change under review, already committed on the work branch.
         shutil.copytree(scenario["folder"] / scenario["change"], work, dirs_exist_ok=True)
+        materialize_fixtures(work)
         sh("git", "add", "-A", cwd=work)
         sh("git", "commit", "-qm", scenario["change_message"], cwd=work)
     return work, remote

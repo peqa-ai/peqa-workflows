@@ -53,20 +53,20 @@ class CheckError(Exception):
     """Only fixed codes cross the CLI boundary."""
 
 
-def _git(root, args):
+def _git(root, args, data=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
     env.update(GIT_TERMINAL_PROMPT='0', GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull, LC_ALL='C')
     try:
-        proc = subprocess.run(GIT + ['-C', root, *args], capture_output=True, env=env,
-                              stdin=subprocess.DEVNULL, timeout=GIT_SECONDS)
+        proc = subprocess.run(GIT + ['-C', root, *args], capture_output=True, env=env, input=data,
+                              stdin=None if data is not None else subprocess.DEVNULL, timeout=GIT_SECONDS)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise CheckError('GIT_UNAVAILABLE') from exc
-    return proc.returncode, proc.stdout.decode('utf-8', 'replace')
+    return proc.returncode, proc.stdout.decode('utf-8', 'surrogateescape')
 
 
 def _clean(path):
     """A repository-relative POSIX path, or None if it leaves the root."""
-    text = str(path).strip().replace('\\', '/')
+    text = str(path)  # literal: spaces and backslashes are valid in POSIX names
     if not text or '\x00' in text or text.startswith('/'):
         return None
     parts = [part for part in PurePosixPath(text).parts if part != '.']
@@ -132,15 +132,21 @@ def _kind(root, relative):
 
 def _read(root, relative):
     """Text of a regular file reached without symlinks, '' if absent, None if unsafe."""
+    raw = _read_bytes(root, relative)
+    return None if raw is None else raw.decode('utf-8', 'replace')
+
+
+def _read_bytes(root, relative):
+    """Bytes of a regular file reached without symlinks, b'' if absent, None if unsafe."""
     try:
         kind = _kind(root, relative)
         if kind is None:
-            return ''
+            return b''
         if kind != 'file':
             return None
         parent = _parent_fd(root, relative)
         if parent is None:
-            return ''
+            return b''
         try:
             fd = os.open(relative.rsplit('/', 1)[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
         finally:
@@ -151,7 +157,7 @@ def _read(root, relative):
             raw = stream.read(MAX_FILE_BYTES)
     except (_Unsafe, OSError):
         return None
-    return raw.decode('utf-8', 'replace')
+    return raw
 
 
 def _exists(root, relative):
@@ -233,9 +239,17 @@ class Mapper:
             self.problem('SUBMODULE_UNSAFE', submodule=relative)
             initialized = False
         self.repositories.append({'path': relative or '.', 'parent': parent, 'initialized': initialized})
-        if not initialized or not _exists(self.root, _join(relative, '.gitmodules')):
+        if not initialized:
             return
-        code, out = _git(here, ['config', '--file', '.gitmodules', '--null', '--get-regexp', r'^submodule\..*\.path$'])
+        # Read once through the no-symlink reader; Git parses those bytes, never the name again.
+        gitmodules = _read_bytes(self.root, _join(relative, '.gitmodules'))
+        if gitmodules is None:
+            self.problem('GITMODULES_UNREADABLE', repository=relative or '.')
+            return
+        if not gitmodules:
+            return
+        code, out = _git(self.root, ['config', '--file', '-', '--null', '--get-regexp', r'^submodule\..*\.path$'],
+                         data=gitmodules)
         if code not in (0, 1):
             self.problem('GITMODULES_UNREADABLE', repository=relative or '.')
             return
@@ -304,6 +318,10 @@ class Mapper:
         if is_dir and relative:
             directories.append(relative)
         ranked, unknown, submodule = [], None, None
+        if self.absent_submodule(relative):
+            directories = [directory for directory in directories
+                           if not directory or not self.absent_submodule(directory)]
+            unknown, submodule = 'SUBMODULE_NOT_INITIALIZED', self.absent_submodule(relative)
 
         def depth(path):
             return len(path.split('/')) if path else 0
@@ -311,7 +329,7 @@ class Mapper:
         for directory in directories:
             absent = self.absent_submodule(directory) if directory else None
             if absent:
-                unknown, submodule = 'SUBMODULE_NOT_INITIALIZED', absent
+                unknown, submodule = unknown or 'SUBMODULE_NOT_INITIALIZED', submodule or absent
                 break
             file = _join(directory, NAME)
             record = self.load(file)
@@ -328,16 +346,13 @@ class Mapper:
                         if not unknown:
                             unknown, submodule = 'SUBMODULE_NOT_INITIALIZED', self.absent_submodule(target)
                     elif self.load(target):
-                        ranked.append((depth(prefix), len(ranked), target))
+                        if target not in [item[2] for item in ranked]:
+                            ranked.append((depth(prefix), len(ranked), target))
                     elif target in self.unsafe:
                         unknown = unknown or 'STANDARDS_FILE_UNSAFE'
                     else:
                         self.problem('ROUTE_TARGET_MISSING', file=file, target=target)
-        found = []
-        for _, _, file in sorted(ranked):
-            if file in found:
-                found.remove(file)  # keep the most specific position
-            found.append(file)
+        found = [file for _, _, file in sorted(ranked)]
         return found, unknown, submodule
 
 
@@ -428,7 +443,9 @@ def resolve(root, paths=None):
     else:
         unknown = bool(codes & {'SUBMODULE_NOT_INITIALIZED', 'SUBMODULE_UNSAFE', 'STANDARDS_FILE_UNSAFE'})
         applies = bool(files)
-    unknown = unknown or 'PARENT_STANDARDS_NOT_READ' in codes
+    # Coverage this map lost may hide a governing file: cut input, an unreadable .gitmodules, a cut map.
+    unknown = unknown or bool(codes & {'PARENT_STANDARDS_NOT_READ', 'GITMODULES_UNREADABLE', 'SUBMODULE_PATH_INVALID'}) \
+        or bool(mapper.truncated)
     output = {'state': 'unknown' if unknown else 'applies' if applies else 'none',
               'found': bool(files), 'files': files,
               'repositories': mapper.repositories, 'problems': mapper.problems,
@@ -461,7 +478,8 @@ def main(argv=None):
                     raw = stream.read(4 * 1024 * 1024).decode('utf-8', 'surrogateescape')
                 items = raw.split('\0') if args.null else raw.splitlines()
                 paths.extend(item for item in items if item.strip())
-        print(json.dumps(resolve(args.repo, paths), ensure_ascii=False, sort_keys=True))
+        # ASCII JSON: a name Git stores in another encoding travels as an escape, never as a raw byte.
+        print(json.dumps(resolve(args.repo, paths), ensure_ascii=True, sort_keys=True))
         return 0
     except CheckError as exc:
         print(json.dumps({'error': str(exc)}))

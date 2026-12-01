@@ -535,7 +535,9 @@ def _rule_text(finding: dict) -> str | None:
     standard = finding.get('standard')
     if not standard:
         return None
-    return f"{_literal(standard['file'])} § {_escape_markdown(_one_line(standard['section']))}"
+    # Both go as inline code: GitHub renders no link, image, strikethrough or @mention inside it,
+    # and the text stays literal for the local-root redaction that runs on the whole body.
+    return f"{_literal(standard['file'])} § {_literal(standard['section'])}"
 
 
 def _literal(text: str) -> str:
@@ -544,12 +546,6 @@ def _literal(text: str) -> str:
     fence = '`' * (max((len(run) for run in re.findall(r'`+', text)), default=0) + 1)
     pad = ' ' if text.startswith('`') or text.endswith('`') else ''
     return f'{fence}{pad}{text}{pad}{fence}'
-
-
-def _escape_markdown(text: str) -> str:
-    """A heading from the project as plain text: no links, images or emphasis in GitHub."""
-    text = text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
-    return re.sub(r'([\\`*_{}\[\]()#+.!|-])', r'\\\1', text)
 
 
 def _format_inline_body(finding: dict, language: str = 'es') -> str:

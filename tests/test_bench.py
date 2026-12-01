@@ -78,6 +78,19 @@ class BenchTests(unittest.TestCase):
                                                             text=True).stdout.split())
         self.assertFalse((BENCH / "scenarios/review-standards/overlay/CODING_STANDARDS.md").exists())
 
+    def test_fixtures_in_the_change_layer_replace_the_committed_file(self):
+        scenario = bench.load_scenario("review-standards")
+        folder = Path(self.tmp.name) / "scenario"
+        shutil.copytree(scenario["folder"], folder)
+        (folder / "change" / "CODING_STANDARDS.md.fixture").write_text("# Nueva\n")
+        scenario = {**scenario, "folder": folder}
+        work, _ = bench.prepare(self.run_dir, scenario)
+        self.assertEqual((work / "CODING_STANDARDS.md").read_text(), "# Nueva\n")
+        changed = subprocess.run(["git", "-C", str(work), "show", "--name-only", "--format=", "HEAD"],
+                                 capture_output=True, text=True).stdout.split()
+        self.assertIn("CODING_STANDARDS.md", changed)
+        self.assertFalse([name for name in changed if name.endswith(".fixture")])
+
     def test_every_scenario_is_complete(self):
         for folder in sorted((BENCH / "scenarios").iterdir()):
             scenario = bench.load_scenario(folder.name)
