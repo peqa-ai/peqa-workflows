@@ -38,7 +38,7 @@ class ReviewBudgetTests(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertEqual(data['error'], 'LEDGER_UNINITIALIZED')
 
-    def test_three_passes_across_different_heads_exhaust_budget(self):
+    def test_three_passes_across_different_heads_reach_the_guide(self):
         self.initialize()
         for n in range(3):
             rc, data = self.call('reserve', PR, '--head', str(n) * 40)
@@ -46,7 +46,164 @@ class ReviewBudgetTests(unittest.TestCase):
             self.assertEqual(data['used'], n + 1)
         rc, data = self.call('reserve', PR, '--head', 'f' * 40)
         self.assertNotEqual(rc, 0)
-        self.assertEqual(data['error'], 'BUDGET_EXHAUSTED')
+        self.assertEqual(data['error'], 'EXTRA_PASS_REASON_REQUIRED')
+
+    def test_extra_pass_beyond_the_guide_is_allowed_recorded_and_warned(self):
+        self.initialize()
+        for n in range(3):
+            rc, data = self.call('reserve', PR, '--head', str(n) * 40)
+            self.assertEqual((rc, data['label'], data['extra']), (0, f'CR {n + 1}/3', False))
+            self.assertNotIn('warning', data)
+        before = self.ledger_path().read_bytes()
+        for missing in ((), ('--reason', 'Verify R2 fix'), ('--requested-by', 'Reviewer Fixture'),
+                        ('--reason', '  ', '--requested-by', 'Reviewer Fixture')):
+            rc, data = self.call('reserve', PR, '--head', 'f' * 40, *missing)
+            with self.subTest(missing=missing):
+                self.assertNotEqual(rc, 0)
+                self.assertEqual(data['error'], 'EXTRA_PASS_REASON_REQUIRED')
+        self.assertEqual(self.ledger_path().read_bytes(), before)
+        result = subprocess.run([sys.executable, str(SCRIPT), 'reserve', '--repo', str(self.repo), '--pr-url', PR,
+                                 '--head', 'f' * 40, '--depth', 'lite', '--reason', 'Verify R2 fix after CR 3/3',
+                                 '--requested-by', 'Reviewer Fixture'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        extra = json.loads(result.stdout)
+        self.assertEqual((extra['used'], extra['remaining'], extra['extra_used']), (4, 0, 1))
+        self.assertEqual((extra['label'], extra['extra'], extra['over_budget']), ('CR 4/3+', True, True))
+        self.assertEqual(extra['warning'], 'BEYOND_RECOMMENDED_PASSES')
+        self.assertIn('CR 4/3+', result.stderr)
+        self.assertIn('WARNING BEYOND_RECOMMENDED_PASSES: CR 4/3+', result.stderr)
+        recorded = extra['passes'][3]
+        self.assertEqual((recorded['extra'], recorded['reason'], recorded['requested_by'], recorded['depth']),
+                         (True, 'Verify R2 fix after CR 3/3', 'Reviewer Fixture', 'lite'))
+        self.assertFalse(any('extra' in item for item in extra['passes'][:3]))
+        rc, verified = self.call('verify', PR, '--head', 'f' * 40, '--token', extra['token'])
+        self.assertEqual((rc, verified['extra'], verified['label'], verified['used']), (0, True, 'CR 4/3+', 4))
+        self.assertEqual((verified['reason'], verified['requested_by']), ('Verify R2 fix after CR 3/3', 'Reviewer Fixture'))
+        rc, claimed = self.call('claim', PR, '--head', 'f' * 40, '--token', extra['token'])
+        self.assertEqual((rc, claimed['extra'], claimed['label']), (0, True, 'CR 4/3+'))
+        self.assertNotEqual(self.call('claim', PR, '--head', 'f' * 40, '--token', extra['token'])[0], 0)
+        rc, finished = self.call('finish', PR, '--token', extra['token'], '--status', 'completed')
+        self.assertEqual((rc, finished['passes'][3]['status']), (0, 'completed'))
+        rc, fifth = self.call('reserve', PR, '--head', 'e' * 40, '--reason', 'Recheck R5', '--requested-by', 'Reviewer Fixture')
+        self.assertEqual((rc, fifth['label'], fifth['extra_used']), (0, 'CR 5/3+', 2))
+
+    def assert_undocumented_extra_is_refused(self, identity, token, head):
+        before = self.ledger_path().read_bytes()
+        for action in ('verify', 'claim'):
+            rc, data = self.call(action, identity, '--head', head, '--token', token)
+            with self.subTest(action=action):
+                self.assertNotEqual(rc, 0)
+                self.assertEqual(data['error'], 'EXTRA_PASS_REASON_REQUIRED')
+        self.assertEqual(self.ledger_path().read_bytes(), before)
+
+    def assert_justify_documents_without_charging(self, identity, token, head, used):
+        rc, data = self.call('justify', identity, '--token', token, '--reason', 'Verify merged fixes')
+        self.assertEqual((rc != 0, data['error']), (True, 'EXTRA_PASS_REASON_REQUIRED'))
+        result = subprocess.run([sys.executable, str(SCRIPT), 'justify', '--repo', str(self.repo),
+                                 *(['--pr-url', identity] if identity.startswith('https://') else ['--id', identity]),
+                                 '--token', token, '--reason', 'Verify merged fixes', '--requested-by', 'Fixture'],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        justified = json.loads(result.stdout)
+        self.assertEqual((justified['used'], justified['label'], justified['extra']), (used, f'CR {used}/3+', True))
+        self.assertIn('WARNING BEYOND_RECOMMENDED_PASSES', result.stderr)
+        recorded = next(item for item in justified['passes'] if item['token'] == token)
+        self.assertEqual((recorded['extra'], recorded['reason'], recorded['requested_by']),
+                         (True, 'Verify merged fixes', 'Fixture'))
+        rc, claimed = self.call('claim', identity, '--head', head, '--token', token)
+        self.assertEqual((rc, claimed['label'], claimed['requested_by']), (0, f'CR {used}/3+', 'Fixture'))
+        self.assertEqual(self.call('inspect', identity)[1]['used'], used)
+        rc, data = self.call('justify', identity, '--token', token, '--reason', 'Again', '--requested-by', 'Fixture')
+        self.assertEqual((rc != 0, data['error']), (True, 'RESERVATION_NOT_PENDING'))
+
+    def test_attach_cannot_turn_an_ordinary_reservation_into_an_undocumented_extra(self):
+        self.initialize('change-feat')
+        rc, reserved = self.call('reserve', 'change-feat', '--head', 'a' * 40)
+        self.assertEqual((rc, reserved['label']), (0, 'CR 1/3'))
+        self.initialize(PR, used=3)
+        rc, attached = self.call('attach', PR, '--from-id', 'change-feat')
+        self.assertEqual((rc, attached['used']), (0, 4))
+        self.assert_undocumented_extra_is_refused(PR, reserved['token'], 'a' * 40)
+        self.assertIsNone(self.call('inspect', PR)[1]['passes'][3].get('dispatch_claimed_at'))
+        self.assert_justify_documents_without_charging(PR, reserved['token'], 'a' * 40, 4)
+
+    def test_migrate_cannot_turn_an_ordinary_reservation_into_an_undocumented_extra(self):
+        directory = self.ledger_path().parent
+        directory.mkdir(parents=True)
+        passes = [{'token': f'legacy-{n}', 'status': 'imported'} for n in range(3)]
+        passes.append({'token': 'legacy-pending', 'status': 'reserved', 'head': 'b' * 40,
+                       'reserved_at': '2026-10-01T00:00:00+00:00'})
+        self.ledger_path().write_text(json.dumps({'schema': 1, 'entries': {'pr-42': {
+            'identity': 'pr-42', 'created_at': 'fixture', 'passes': passes}}}))
+        rc, migrated = self.call('migrate', PR, '--from-id', 'pr-42')
+        self.assertEqual((rc, migrated['used']), (0, 4))
+        self.assert_undocumented_extra_is_refused(PR, 'legacy-pending', 'b' * 40)
+        self.assert_justify_documents_without_charging(PR, 'legacy-pending', 'b' * 40, 4)
+
+    def test_justify_keeps_the_first_documented_decision(self):
+        self.initialize(used=3)
+        _, extra = self.call('reserve', PR, '--head', 'a' * 40, '--reason', 'Motivo A', '--requested-by', 'Ana')
+        rc, same = self.call('justify', PR, '--token', extra['token'], '--reason', 'Motivo A', '--requested-by', 'Ana')
+        self.assertEqual((rc, same['label']), (0, 'CR 4/3+'))
+        before = self.ledger_path().read_bytes()
+        rc, data = self.call('justify', PR, '--token', extra['token'], '--reason', 'Motivo B', '--requested-by', 'Beto')
+        self.assertEqual((rc != 0, data['error']), (True, 'EXTRA_PASS_ALREADY_DOCUMENTED'))
+        self.assertEqual(self.ledger_path().read_bytes(), before)
+        recorded = self.call('inspect', PR)[1]['passes'][3]
+        self.assertEqual((recorded['reason'], recorded['requested_by']), ('Motivo A', 'Ana'))
+
+    def test_completed_extra_needs_its_decision_and_merged_passes_keep_provenance(self):
+        self.initialize('change-done')
+        _, done = self.call('reserve', 'change-done', '--head', 'a' * 40)
+        self.call('claim', 'change-done', '--head', 'a' * 40, '--token', done['token'])
+        self.call('finish', 'change-done', '--token', done['token'], '--status', 'completed')
+        _, pending = self.call('reserve', 'change-done', '--head', 'b' * 40)
+        self.initialize(PR, used=3)
+        rc, attached = self.call('attach', PR, '--from-id', 'change-done')
+        self.assertEqual((rc, attached['used']), (0, 5))
+        self.assertEqual([item.get('merged_from') for item in attached['passes'][3:]], ['change-done', 'change-done'])
+        self.assertFalse(any('merged_from' in item for item in attached['passes'][:3]))
+        rc, data = self.call('finish', PR, '--token', pending['token'], '--status', 'completed')
+        self.assertEqual((rc != 0, data['error']), (True, 'EXTRA_PASS_REASON_REQUIRED'))
+        self.assertEqual(self.call('inspect', PR)[1]['passes'][4]['status'], 'reserved')
+        rc, cancelled = self.call('finish', PR, '--token', pending['token'], '--status', 'cancelled')
+        self.assertEqual((rc, cancelled['passes'][4]['status'], cancelled['used']), (0, 'cancelled', 5))
+        self.initialize('change-documented', used=3)
+        _, extra = self.call('reserve', 'change-documented', '--head', 'c' * 40, '--reason', 'R', '--requested-by', 'P')
+        rc, finished = self.call('finish', 'change-documented', '--token', extra['token'], '--status', 'completed')
+        self.assertEqual((rc, finished['passes'][3]['status']), (0, 'completed'))
+        self.assertNotIn('merged_from', finished['passes'][3])
+
+    def test_justify_only_applies_to_pending_passes_beyond_the_guide(self):
+        self.initialize()
+        _, first = self.call('reserve', PR, '--head', 'a' * 40)
+        rc, data = self.call('justify', PR, '--token', first['token'], '--reason', 'x', '--requested-by', 'y')
+        self.assertEqual((rc != 0, data['error']), (True, 'NOT_AN_EXTRA_PASS'))
+        rc, data = self.call('justify', PR, '--token', 'unknown', '--reason', 'x', '--requested-by', 'y')
+        self.assertEqual((rc != 0, data['error']), (True, 'UNKNOWN_RESERVATION'))
+
+    def test_extra_pass_details_are_validated_and_optional_within_the_guide(self):
+        self.initialize()
+        rc, first = self.call('reserve', PR, '--head', 'a' * 40, '--reason', 'First review', '--requested-by', 'Fixture')
+        self.assertEqual(rc, 0, first)
+        self.assertEqual((first['passes'][0]['reason'], first['passes'][0]['requested_by']), ('First review', 'Fixture'))
+        self.assertNotIn('extra', first['passes'][0])
+        self.initialize('change-extra', used=3)
+        for flag, value, code in (('--reason', 'bad\nreason', 'INVALID_REASON'),
+                                  ('--requested-by', 'x' * 257, 'INVALID_REQUESTED_BY')):
+            other = '--requested-by' if flag == '--reason' else '--reason'
+            rc, data = self.call('reserve', 'change-extra', '--head', 'b' * 40, flag, value, other, 'Fixture')
+            with self.subTest(flag=flag):
+                self.assertEqual((rc != 0, data['error']), (True, code))
+        self.assertEqual(self.call('inspect', 'change-extra')[1]['used'], 3)
+
+    def test_initialization_accepts_verified_history_beyond_the_guide(self):
+        rc, data = self.call('init', PR, '--prior-used', '4')
+        self.assertEqual((rc, data['used'], data['extra_used'], data['remaining']), (0, 4, 1, 0))
+        rc, data = self.call('init', 'change-bounded', '--prior-used', '101')
+        self.assertEqual((rc != 0, data['error']), (True, 'VERIFIED_PRIOR_COUNT_REQUIRED'))
+        rc, data = self.call('init', 'change-negative', '--prior-used', '-1')
+        self.assertNotEqual(rc, 0)
 
     def test_failed_pass_is_not_refunded(self):
         self.initialize(used=2)
@@ -98,7 +255,7 @@ class ReviewBudgetTests(unittest.TestCase):
         self.assertNotEqual(self.call('verify', PR, '--head', 'a' * 40, '--token', token)[0], 0)
         self.assertEqual(self.call('finish', PR, '--token', token, '--status', 'completed')[0], 0)
 
-    def test_parallel_parents_cannot_reserve_a_fourth_review(self):
+    def test_parallel_parents_cannot_reserve_an_unexplained_fourth_review(self):
         self.initialize()
         def reserve(_):
             return self.call('reserve', PR, '--head', 'a' * 40)
@@ -113,7 +270,7 @@ class ReviewBudgetTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'worktree', 'add', '-q', '--detach', str(worktree)], check=True)
         rc, data = self.call('reserve', PR, '--head', 'b' * 40, repo=worktree)
         self.assertNotEqual(rc, 0)
-        self.assertEqual(data['error'], 'BUDGET_EXHAUSTED')
+        self.assertEqual(data['error'], 'EXTRA_PASS_REASON_REQUIRED')
 
     def test_attaching_a_local_change_preserves_both_counters(self):
         self.initialize('change-feature', used=2)
@@ -145,7 +302,7 @@ class ReviewBudgetTests(unittest.TestCase):
         variant = 'https://GITHUB.COM:443/Team/Project/pull/42/?view=all#discussion'
         rc, receipt = self.call('reserve', variant, '--head', 'a' * 40)
         self.assertNotEqual(rc, 0)
-        self.assertEqual(receipt['error'], 'BUDGET_EXHAUSTED')
+        self.assertEqual(receipt['error'], 'EXTRA_PASS_REASON_REQUIRED')
         self.assertEqual(self.call('inspect', variant)[1]['pr_url'], PR)
 
     def test_bare_number_and_credential_urls_are_rejected(self):
@@ -167,7 +324,7 @@ class ReviewBudgetTests(unittest.TestCase):
         self.assertEqual(rc, 0, migrated)
         self.assertEqual(migrated['used'], 3)
         self.assertEqual(migrated['pr_url'], PR)
-        self.assertEqual(self.call('reserve', PR, '--head', 'a' * 40)[1]['error'], 'BUDGET_EXHAUSTED')
+        self.assertEqual(self.call('reserve', PR, '--head', 'a' * 40)[1]['error'], 'EXTRA_PASS_REASON_REQUIRED')
         self.assertEqual(self.call('migrate', PR, '--from-id', 'pr-42')[1]['used'], 3)
         other = 'https://github.com/fork/project/pull/42'
         self.assertNotEqual(self.call('migrate', other, '--from-id', 'pr-42')[0], 0)
@@ -194,7 +351,7 @@ class ReviewBudgetTests(unittest.TestCase):
         self.assertEqual(rc, 0, migrated)
         for identity in (PR, 'change-feature'):
             self.assertEqual(self.call('inspect', identity)[1]['used'], 3)
-            self.assertEqual(self.call('reserve', identity, '--head', 'a' * 40)[1]['error'], 'BUDGET_EXHAUSTED')
+            self.assertEqual(self.call('reserve', identity, '--head', 'a' * 40)[1]['error'], 'EXTRA_PASS_REASON_REQUIRED')
         self.assertEqual(self.call('inspect', other)[1]['used'], 0)
 
     def test_initialization_cannot_reset_an_existing_budget(self):
@@ -274,7 +431,7 @@ class ReviewBudgetTests(unittest.TestCase):
         inspected = self.call('inspect', PR)[1]
         self.assertEqual([item.get('depth') for item in inspected['passes']], [None, None, 'deep'])
         self.assertEqual([item['status'] for item in inspected['passes']], ['imported', 'completed', 'reserved'])
-        self.assertEqual(self.call('reserve', PR, '--head', 'c' * 40, '--depth', 'lite')[1]['error'], 'BUDGET_EXHAUSTED')
+        self.assertEqual(self.call('reserve', PR, '--head', 'c' * 40, '--depth', 'lite')[1]['error'], 'EXTRA_PASS_REASON_REQUIRED')
 
     def test_legacy_pr_number_ledger_migrates_without_new_fields(self):
         directory = self.ledger_path().parent

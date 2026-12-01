@@ -25,7 +25,7 @@ Si falta acceso a un hijo, falla su publicación o no puede resolverse un SHA, e
 
 ## Revisar el conjunto
 
-Identifica cada PR por URL completa y conserva su contador en el repositorio correspondiente, según [presupuesto de revisión](../skills/revisa/references/budget.md). El máximo es tres por PR. Si un encargo independiente emite veredictos sobre varios PRs, comprueba y reserva una pasada para cada uno antes de despacharlo. Un PR agotado o de historial desconocido no se vuelve a revisar ocultándolo dentro del PR padre. El contexto de otro repositorio no equivale a haberlo revisado.
+Identifica cada PR por URL completa y conserva su contador en el repositorio correspondiente, según [presupuesto de revisión](../skills/revisa/references/budget.md). La guía es tres por PR; una pasada extra se reserva en el PR que revisa, con motivo y solicitante. Si un encargo independiente emite veredictos sobre varios PRs, comprueba y reserva una pasada para cada uno antes de despacharlo. Un PR que ya llegó a la guía o de historial desconocido no se vuelve a revisar ocultándolo dentro del PR padre. El contexto de otro repositorio no equivale a haberlo revisado.
 
 La revisión del padre comprueba los punteros y la compatibilidad de la combinación, además de sus archivos propios. No trata una actualización de gitlink como un cambio trivial de una línea: inspecciona el rango de commits incluido en el hijo y sus contratos afectados. Si faltan objetos o fuentes, declara cobertura parcial. Selecciona pruebas por impacto siguiendo [pruebas y blast radius](../skills/revisa/references/validation.md).
 

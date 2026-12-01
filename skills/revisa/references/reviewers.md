@@ -67,7 +67,7 @@ Lanza cada pasada como un worker nuevo en el checkout revisado, `$REVIEW_REPO`, 
   --spec-file "$REVIEW_PROMPT" --json
 ```
 
-`$REVIEW_PROMPT` vive fuera del código revisado. Omite `--effort` si el agente o la versión de Orca no admiten ese parámetro según `skills get orchestration`; `--effort` solo vale junto a `--model`. Un `worker-start` iniciado consume la pasada aunque falle después. Si su recibo trae `failedStage`, no lo repitas: sigue la recuperación de esa guía y, si queda presupuesto, reserva otra pasada para la ruta del cliente del padre.
+`$REVIEW_PROMPT` vive fuera del código revisado. Omite `--effort` si el agente o la versión de Orca no admiten ese parámetro según `skills get orchestration`; `--effort` solo vale junto a `--model`. Un `worker-start` iniciado consume la pasada aunque falle después. Si su recibo trae `failedStage`, no lo repitas: sigue la recuperación de esa guía y reserva otra pasada para la ruta del cliente del padre; si eso supera la guía de tres, aplica antes la decisión de [pasada extra](budget.md#pasadas-extra).
 
 Orca no limita al worker a solo lectura, así que el brief lo prohíbe: no edita, no hace commit ni push, no publica comentarios ni revisiones en GitHub y no inicia workers ni subagentes. Antes de lanzarlo, el padre anota HEAD y `git status --porcelain` del checkout y de sus submódulos, y no edita mientras el revisor trabaja. Si ejecuta pruebas que el revisor pide, anota los archivos que esas ejecuciones generan. Al recibir `worker_done` repite la comprobación. Si algo cambió y no viene de esas ejecuciones, la pasada no vale como revisión independiente: informa qué cambió, consérvalo sin restaurarlo por tu cuenta y decide con el usuario.
 
@@ -99,7 +99,7 @@ El padre prepara un prompt fresco de solo lectura, con fuentes y requisitos, y r
 
 Inspecciona exit code, integridad del informe, eventos y revisión cubierta. Configurar modelo y esfuerzo demuestra qué se solicitó; si el backend no expone identidad de ejecución, declara ese límite. Un fallo, timeout o informe incompleto no constituye aprobación.
 
-Si falta el binario, autenticación, modelo, esfuerzo o ejecución, usa un subagente fresco del motor actual. Este fallback está autorizado por el usuario y no requiere otra pregunta. Si el intento anterior ya empezó, reserva otra pasada para el fallback. Si no queda presupuesto, entrega revisión incompleta y evidencia del padre.
+Si falta el binario, autenticación, modelo, esfuerzo o ejecución, usa un subagente fresco del motor actual. Este fallback está autorizado por el usuario y no requiere otra pregunta. Si el intento anterior ya empezó, reserva otra pasada para el fallback. Si eso supera la guía de tres, aplica la decisión de [pasada extra](budget.md#pasadas-extra); sin ella, entrega revisión incompleta y evidencia del padre.
 
 ## Contexto que recibe el revisor
 
