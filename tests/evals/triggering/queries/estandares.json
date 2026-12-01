@@ -1,0 +1,145 @@
+{
+  "skill": "estandares",
+  "queries": [
+    {
+      "id": "estandares-repo-sin-convenciones",
+      "lang": "es",
+      "should_trigger": true,
+      "query": "Este repo no tiene ningún documento de convenciones de código y cada agente escribe a su manera. El backend es FastAPI con SQLAlchemy y pytest. Mira qué usa y qué hace ya el código y arma el archivo de reglas que deberían seguir quienes implementan y quienes revisan."
+    },
+    {
+      "id": "estandares-padre-con-submodulos",
+      "lang": "es",
+      "should_trigger": true,
+      "query": "Trabajamos desde un repositorio padre con tres submódulos: `api` en FastAPI, `web` en TanStack Start y `worker` en Go. Quiero las reglas de código de cada servicio en su propio repo y, en el padre, las comunes con una tabla que diga cuál aplica en cada ruta."
+    },
+    {
+      "id": "estandares-retro-comentarios-pr",
+      "lang": "es",
+      "should_trigger": true,
+      "query": "En https://github.com/ejemplo/tienda/pull/42 le dejé varios comentarios al agente: que no use `any`, que los errores salgan con `ProblemDetail` y que cada endpoint nuevo tenga prueba del camino de error. No quiero escribir lo mismo en el próximo PR; haz que quede como regla."
+    },
+    {
+      "id": "estandares-actualizar-tras-migracion",
+      "lang": "es",
+      "should_trigger": true,
+      "query": "Migramos de ESLint a Biome y de Jest a Vitest, pero el CODING_STANDARDS.md todavía habla de lo anterior y menciona reglas que ya no existen. Ponlo al día con lo que hay ahora."
+    },
+    {
+      "id": "estandares-retro-revision-de-hoy",
+      "lang": "es",
+      "should_trigger": true,
+      "query": "Hoy revisé a mano el PR 17 y corregí bastante. Haz la retro: de lo que comenté, qué debería quedar escrito para el equipo y qué conviene que lo detecte una herramienta en vez de una persona."
+    },
+    {
+      "id": "estandares-reglas-a-linters",
+      "lang": "es",
+      "should_trigger": true,
+      "query": "Nuestro documento de estándares tiene veinte reglas que nadie recuerda. Dime cuáles se pueden comprobar con ruff o mypy para que las vigile la máquina y no el revisor."
+    },
+    {
+      "id": "estandares-correcciones-repetidas",
+      "lang": "es",
+      "should_trigger": true,
+      "query": "En code review siempre me corrigen lo mismo: imports relativos, `print` olvidados y tests sin caso de error. Quiero que eso quede como norma del repo para que ningún agente lo vuelva a hacer."
+    },
+    {
+      "id": "estandares-desde-configuracion",
+      "lang": "es",
+      "should_trigger": true,
+      "query": "Crea el CODING_STANDARDS.md de este proyecto a partir de la configuración de linters, de tsconfig y de las convenciones que ya sigue el código. Enséñamelo antes de escribirlo."
+    },
+    {
+      "id": "estandares-en-parent-routing",
+      "lang": "en",
+      "should_trigger": true,
+      "query": "Our parent repo pulls the backend and the frontend in as git submodules. Write coding standards for each child based on what its code already does, plus a parent file with the shared rules that routes each path to the right child's standards."
+    },
+    {
+      "id": "estandares-en-review-comments-to-rules",
+      "lang": "en",
+      "should_trigger": true,
+      "query": "Go through the human review comments on https://github.com/example/shop/pull/88 and propose which of them should become rules in our coding standards file. Don't write anything until I approve each one."
+    },
+    {
+      "id": "estandares-no-revisar-pr",
+      "lang": "es",
+      "should_trigger": false,
+      "query": "Revisa el PR de la rama `feat/descuentos` contra `main`: comprueba que cumpla nuestros estándares de código y que haga lo que pedía el ticket, ni más ni menos.",
+      "expected": "revisa",
+      "why": "revisar un cambio contra estándares que ya existen es trabajo de revisión"
+    },
+    {
+      "id": "estandares-no-implementar",
+      "lang": "es",
+      "should_trigger": false,
+      "query": "Implementa la exportación a CSV del reporte de pedidos siguiendo los estándares del repo; reparte el trabajo entre backend y frontend y abre el PR cuando esté probado.",
+      "expected": "dirige",
+      "why": "implementación coordinada que usa los estándares, no los cambia"
+    },
+    {
+      "id": "estandares-no-recordar-despliegue",
+      "lang": "es",
+      "should_trigger": false,
+      "query": "Recuerda que el despliegue a staging se hace los martes después de las 3 de la tarde y que hay que avisar antes en el canal de operaciones.",
+      "expected": "memoria-guardar",
+      "why": "decisión operativa del proyecto, no una regla sobre el código"
+    },
+    {
+      "id": "estandares-no-arreglar-mypy",
+      "lang": "es",
+      "should_trigger": false,
+      "query": "Arregla los 14 errores que marca mypy en el módulo de facturas: son anotaciones que faltan y un par de `Optional` mal usados. No cambies la configuración de mypy.",
+      "expected": null,
+      "why": "corregir lo que ya marca una herramienta, sin tocar reglas"
+    },
+    {
+      "id": "estandares-no-cuestionar-arquitectura",
+      "lang": "es",
+      "should_trigger": false,
+      "query": "Dudo entre imponer arquitectura hexagonal en todo el backend o solo en los módulos nuevos. Antes de decidir, cuestiona la idea y hazme las preguntas que falten.",
+      "expected": "idea",
+      "why": "decisión de arquitectura todavía abierta"
+    },
+    {
+      "id": "estandares-no-explicar-pep8",
+      "lang": "es",
+      "should_trigger": false,
+      "query": "Explícame en qué se diferencian PEP 8 y el estilo de Black en la longitud de línea, las comillas y las comas finales, y por qué Black decidió apartarse de PEP 8.",
+      "expected": null,
+      "why": "pregunta conceptual sobre estilos de terceros"
+    },
+    {
+      "id": "estandares-no-tokens-de-diseno",
+      "lang": "es",
+      "should_trigger": false,
+      "query": "Unifica los botones de la app: hay tres tonos de azul distintos y dos radios de borde según la pantalla. Usa los tokens del tema y deja todos con el mismo aspecto.",
+      "expected": "ui-design",
+      "why": "consolidar el sistema de diseño de la interfaz"
+    },
+    {
+      "id": "estandares-no-formatear",
+      "lang": "es",
+      "should_trigger": false,
+      "query": "Pasa prettier con la configuración que ya tenemos por todo el frontend, sin cambiar ninguna opción, y deja el diff listo para que lo revise mañana por la mañana.",
+      "expected": null,
+      "why": "aplicar un formateador existente, sin decidir reglas"
+    },
+    {
+      "id": "estandares-en-no-review-pr",
+      "lang": "en",
+      "should_trigger": false,
+      "query": "Review https://github.com/example/shop/pull/91 against our CODING_STANDARDS.md and the ticket it closes, and tell me which rules it breaks before I merge it this afternoon.",
+      "expected": "revisa",
+      "why": "reviewing a change against existing standards"
+    },
+    {
+      "id": "estandares-en-no-fix-lint",
+      "lang": "en",
+      "should_trigger": false,
+      "query": "The ESLint check is failing in CI on this branch after my last push. Fix whatever it complains about under the current config and push the fix so the PR goes green.",
+      "expected": null,
+      "why": "fixing lint errors under the current rules"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "PEQA estandares"
+  short_description: "Crea y mantiene CODING_STANDARDS.md, con retro de revisiones"
+  default_prompt: "Usa $estandares para crear o actualizar los estándares de código de este repositorio."

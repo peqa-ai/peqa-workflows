@@ -381,6 +381,22 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
     def finding(self, **extra):
         return {'id': 'F1', 'material': True, 'status': 'open', 'evidence': 'Falla.', **extra}
 
+    def test_standards_finding_cites_its_rule_inline_out_of_diff_and_in_orca_notes(self):
+        rule = {'file': 'services/api/CODING_STANDARDS.md', 'section': 'Errores'}
+        inline = self.finding(path='src/auth.py', line=13, standard=rule)
+        outside = self.finding(id='F2', path='src/billing.py', line=88, standard=rule)
+        result = self.payload([inline, outside])
+        comment = result['payload']['comments'][0]['body']
+        self.assertIn('**Regla:** `services/api/CODING_STANDARDS.md` § Errores', comment)
+        self.assertIn('Regla: `services/api/CODING_STANDARDS.md` § Errores', result['payload']['body'])
+        self.assertIn('Rule: services/api/CODING_STANDARDS.md § Errores', result['orca_notes'][0])
+        english = self.payload([inline], language='en')['payload']['comments'][0]['body']
+        self.assertIn('**Rule:** `services/api/CODING_STANDARDS.md`', english)
+        for bad in ({'file': '../fuera.md', 'section': 'X'}, {'file': 'a.md'}, 'a.md § X',
+                    {'file': 'a.md', 'section': ' '}, {'file': 'a.md', 'section': 'X', 'extra': 1}):
+            with self.subTest(standard=bad), self.assertRaises(self.plan.PlanError):
+                self.payload([self.finding(standard=bad)])
+
     def test_hunk_content_that_looks_like_a_header_stays_content(self):
         diff = (
             'diff --git a/a.c b/a.c\n--- a/a.c\n+++ b/a.c\n'

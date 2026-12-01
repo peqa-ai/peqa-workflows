@@ -323,6 +323,46 @@ class ReviewChecksTests(unittest.TestCase):
         self.assertFalse(scope['coverage']['complete'])
         self.assertNotIn('outside secret', json.dumps(scope))
 
+    def test_standards_axis_is_optional_validated_and_rendered_next_to_requirements(self):
+        report = self.report()
+        self.assertEqual(self.validate(report), {'valid': True, 'errors': []}, 'reports before 0.26.0 stay valid')
+        rule = {'file': 'services/api/CODING_STANDARDS.md', 'section': 'Errores'}
+        finding = {'id': 'S1', 'material': True, 'status': 'resolved', 'evidence': 'Error armado a mano.',
+                   'path': 'a.txt', 'line': 1, 'standard': rule}
+        report['findings'] = [finding]
+        self.assertEqual(self.validate(report, ok=False)['errors'], ['STANDARDS_CRITERION_REQUIRED'])
+        report['criteria']['standards'] = {'status': 'met', 'evidence': 'services/api/CODING_STANDARDS.md aplicado.'}
+        self.assertEqual(self.validate(report), {'valid': True, 'errors': []})
+        spanish = self.cli('render', '--language', 'es', report=report).stdout
+        rows = [line for line in spanish.splitlines() if line.startswith('| ') and '---' not in line][1:]
+        self.assertTrue(rows[0].startswith('| Requisitos acordados'))
+        self.assertTrue(rows[1].startswith('| Estándares del proyecto | Cumple'))
+        self.assertIn('  - Regla: `services/api/CODING_STANDARDS.md` § Errores', spanish)
+        self.assertIn('| Project standards | Met', self.cli('render', '--language', 'en', report=report).stdout)
+        # An open mandatory rule violation fails the standards criterion and the minimums.
+        finding['status'] = 'open'
+        report['criteria']['standards']['status'] = 'not_met'
+        report['minimums'], report['recommendation'] = 'not_met', 'changes_required'
+        self.assertEqual(self.validate(report), {'valid': True, 'errors': []})
+        # The standards criterion alone counts: not_met with no open finding still blocks approval.
+        finding['status'] = 'resolved'
+        report['minimums'], report['recommendation'] = 'met', 'approval_recommended'
+        self.assertIn('MINIMUMS_CONTRADICTION', self.validate(report, ok=False)['errors'])
+        report['criteria']['standards'] = {'status': 'not_applicable',
+                                           'evidence': 'No hay CODING_STANDARDS.md que rija las rutas cambiadas.'}
+        report['findings'] = []
+        report['minimums'], report['recommendation'] = 'met', 'approval_recommended'
+        self.assertEqual(self.validate(report), {'valid': True, 'errors': []})
+        for bad in ({'file': '/abs.md', 'section': 'X'}, {'file': 'a.md', 'section': 'X\nY'},
+                    {'file': 'a.md'}, 'a.md § X'):
+            with self.subTest(standard=bad):
+                report['findings'] = [{'id': 'S2', 'material': False, 'status': 'open', 'evidence': 'x',
+                                       'standard': bad}]
+                self.assertIn('FINDINGS_INVALID', self.validate(report, ok=False)['errors'])
+        report['findings'] = []
+        report['criteria']['style'] = {'status': 'met', 'evidence': 'x'}
+        self.assertIn('CRITERIA_INVALID', self.validate(report, ok=False)['errors'])
+
     def test_render_es_en_has_attribution_and_explicit_limits(self):
         report = self.report()
         spanish = self.cli('render', '--language', 'es', report=report).stdout
@@ -406,6 +446,7 @@ class ReviewChecksTests(unittest.TestCase):
         lite = json.loads(self.cli('template', '--language', 'es', '--depth', 'lite').stdout)
         self.assertEqual(lite['depth'], 'lite')
         self.assertTrue(self.validate(lite)['valid'])
+        self.assertEqual(lite['criteria']['standards']['status'], 'not_verified')
         self.assertEqual(before, self.snapshot())
 
     def test_depth_validation_and_lite_vs_deep_standardized_rendering(self):

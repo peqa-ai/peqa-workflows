@@ -6,7 +6,7 @@ Prepara el registro estructurado con `depth` (`lite` o `deep`), conserva la capt
 
 ## Recomendación y mínimos
 
-Evalúa cuatro criterios para el alcance revisado: requisitos acordados, validación funcional pertinente, controles de seguridad aplicables y compatibilidad de los componentes afectados. Cada criterio indica `cumple`, `no cumple`, `no verificado` o `no aplica`, con evidencia o justificación. Define los mínimos desde el encargo, las reglas del proyecto y, en `deep`, [la revisión de seguridad](security.md); no añadas mejoras opcionales como condiciones de aprobación. En `lite`, `seguridad aplicable` puede ser `no aplica` con justificación de profundidad `lite` si no se observan defectos obvios, o `no cumple` si aparece un defecto de seguridad material.
+Evalúa cinco criterios para el alcance revisado: requisitos acordados (el eje spec), estándares del proyecto, validación funcional pertinente, controles de seguridad aplicables y compatibilidad de los componentes afectados. Los estándares siguen [revisar contra estándares](../../../references/coding-standards.md#revisar-contra-estándares). Cada criterio indica `cumple`, `no cumple`, `no verificado` o `no aplica`, con evidencia o justificación. Define los mínimos desde el encargo, las reglas del proyecto y, en `deep`, [la revisión de seguridad](security.md); no añadas mejoras opcionales como condiciones de aprobación. En `lite`, `seguridad aplicable` puede ser `no aplica` con justificación de profundidad `lite` si no se observan defectos obvios, o `no cumple` si aparece un defecto de seguridad material.
 
 La evaluación global es `no cumple` si hay un incumplimiento material demostrado; si no lo hay pero queda evidencia material pendiente, es `no verificado`. Solo es `cumple` cuando todos los mínimos aplicables tienen evidencia suficiente. `No aplica` exige una razón y no cuenta como una comprobación aprobada. No uses puntuaciones o porcentajes inventados ni promedies un fallo de seguridad con otros resultados favorables.
 
@@ -38,6 +38,7 @@ Usa el idioma de la conversación o del informe solicitado. Adapta Markdown a te
 | Criterio | Evaluación | Evidencia o pendiente |
 | --- | --- | --- |
 | Requisitos acordados | {estado} | {requisito y comprobación} |
+| Estándares del proyecto | {estado} | {archivos `CODING_STANDARDS.md` aplicados e incumplimientos; o «No hay CODING_STANDARDS.md que rija las rutas cambiadas»} |
 | Validación funcional | {estado} | {pruebas pertinentes y resultado} |
 | Seguridad aplicable | {estado} | {versiones, controles y cobertura; o alcance `lite` justificado} |
 | Compatibilidad e impacto | {estado} | {consumidores, contratos e incertidumbre} |
@@ -48,6 +49,7 @@ Usa el idioma de la conversación o del informe solicitado. Adapta Markdown a te
 ## Hallazgos materiales y adjudicaciones
 {Diagrama antes/después del cambio, si modifica comportamiento.}
 - {ID}: {estado} [material, {severidad}] `{archivo:línea}`. {evidencia}
+  - Regla: `{CODING_STANDARDS.md}` § {sección} (solo en hallazgos de estándares)
   - Condiciones: {cuándo ocurre}
   - Impacto: {efecto material}
   - Corrección mínima: {cambio necesario}

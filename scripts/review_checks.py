@@ -10,10 +10,13 @@ Report schema 1 has exactly: schema_version, language, depth, recommendation,
 minimums, requester, reason, criteria, findings, tests, security, impact, scope,
 trace. depth is 'lite' or 'deep'; a report written before depth existed omits
 it and is read as 'deep', the only depth that contract had. criteria has
-requirements/tests/security/compatibility, each {status, evidence}. findings
-contains {id, material: bool, status, evidence} plus optional structured keys
-(severity, path, line, conditions, impact, minimal_fix, visible_flow,
-adjudication, security_exploitable: bool); line needs path. tests contains
+requirements/tests/security/compatibility, each {status, evidence}, plus an
+optional standards criterion (the coding-standards axis; reports written
+before it existed omit it). findings contains {id, material: bool, status,
+evidence} plus optional structured keys (severity, path, line, conditions,
+impact, minimal_fix, visible_flow, adjudication, security_exploitable: bool,
+standard: {file: relative path, section}); line needs path, and a finding
+with standard needs the standards criterion. tests contains
 {command, cwd: relative path, status, evidence}. security has string lists
 standards/controls/limitations. trace has models: string list, route: string,
 cr: string list, plus optional metadata keys (pr_url, base, head,
@@ -58,6 +61,8 @@ MAX_DEPTH = 16
 MAX_SECONDS = 45
 GIT_SECONDS = 8
 CRITERIA = ('requirements', 'tests', 'security', 'compatibility')
+# The coding-standards axis; optional so reports written before it stay valid.
+OPTIONAL_CRITERIA = ('standards',)
 DEPTHS = ('lite', 'deep')
 SEVERITIES = ('critical', 'high', 'medium', 'low')
 STATUSES = ('met', 'not_met', 'not_verified', 'not_applicable')
@@ -71,7 +76,8 @@ ROOT_OPTIONAL = {'depth'}
 LEGACY_DEPTH = 'deep'
 FINDING_REQUIRED = {'id', 'material', 'status', 'evidence'}
 FINDING_OPTIONAL = {'severity', 'path', 'line', 'conditions', 'impact',
-                    'minimal_fix', 'visible_flow', 'adjudication', 'security_exploitable'}
+                    'minimal_fix', 'visible_flow', 'adjudication', 'security_exploitable',
+                    'standard'}
 TRACE_REQUIRED = {'models', 'route', 'cr'}
 TRACE_OPTIONAL = {'pr_url', 'base', 'head', 'requested_model', 'effective_model',
                   'requested_effort', 'effective_effort', 'session_model', 'fallback'}
@@ -493,6 +499,12 @@ def _text(value):
         ord(char) < 32 and char not in '\n\t\r' for char in value)
 
 
+def _standard(value):
+    """A cited rule: the standards file relative to the root and its section heading."""
+    return _shape(value, ('file', 'section')) and _relative(value['file']) and _text(value['section']) \
+        and '\n' not in value['section']
+
+
 def _strings(value, nonempty=False):
     return type(value) is list and len(value) <= 1000 and (bool(value) or not nonempty) and all(_text(item) for item in value)
 
@@ -559,7 +571,7 @@ def validate_report(report, repo):
     if not _text(report['reason']) or not _text(report['impact']):
         error('EVIDENCE_REQUIRED')
     criteria = report['criteria']
-    if not _shape(criteria, CRITERIA):
+    if not _shape(criteria, CRITERIA, OPTIONAL_CRITERIA):
         error('CRITERIA_INVALID')
     else:
         for item in criteria.values():
@@ -584,10 +596,13 @@ def validate_report(report, repo):
             elif ('severity' in item and item['severity'] not in SEVERITIES) or (
                     'path' in item and not _relative(item['path'])) or (
                     'line' in item and (type(item['line']) is not int or item['line'] < 1 or 'path' not in item)) or (
-                    'security_exploitable' in item and type(item['security_exploitable']) is not bool) or any(
+                    'security_exploitable' in item and type(item['security_exploitable']) is not bool) or (
+                    'standard' in item and not _standard(item['standard'])) or any(
                     key in item and not _text(item[key])
                     for key in ('conditions', 'impact', 'minimal_fix', 'visible_flow', 'adjudication')):
                 error('FINDINGS_INVALID')
+            elif 'standard' in item and type(criteria) is dict and 'standards' not in criteria:
+                error('STANDARDS_CRITERION_REQUIRED')
             else:
                 identifiers.add(item['id'])
     tests = report['tests']
@@ -623,7 +638,7 @@ def validate_report(report, repo):
         current = None
     structural = any(code not in ('SCOPE_STALE',) for code in errors)
     if not structural:
-        states = [criteria[key]['status'] for key in CRITERIA]
+        states = [criteria[key]['status'] for key in CRITERIA + OPTIONAL_CRITERIA if key in criteria]
         failure = ('not_met' in states or any(item['material'] and item['status'] == 'open' for item in findings)
                    or any(item['status'] == 'failed' for item in tests))
         no_functional_tests = criteria['tests']['status'] == 'not_applicable'
@@ -699,7 +714,7 @@ def template(repo, language='es', depth='deep'):
     pending = 'Pendiente de aportar evidencia.' if language == 'es' else 'Evidence has not been supplied.'
     return {'schema_version': 1, 'language': language, 'depth': depth, 'recommendation': 'review_incomplete',
             'minimums': 'not_verified', 'requester': None, 'reason': pending,
-            'criteria': {key: {'status': 'not_verified', 'evidence': pending} for key in CRITERIA},
+            'criteria': {key: {'status': 'not_verified', 'evidence': pending} for key in CRITERIA + OPTIONAL_CRITERIA},
             'findings': [], 'tests': [{'command': 'Not selected', 'cwd': '.', 'status': 'not_run', 'evidence': pending}],
             'security': {'standards': [], 'controls': [], 'limitations': [pending]},
             'impact': pending, 'scope': snapshot(repo),
@@ -753,8 +768,11 @@ def render_report(report, repo, language=None):
              'review_incomplete': 'Revisión incompleta' if es else 'Review incomplete'}
     states = dict(zip(STATUSES, ('Cumple', 'No cumple', 'No verificado', 'No aplica') if es else
                       ('Met', 'Not met', 'Not verified', 'Not applicable')))
-    labels = dict(zip(CRITERIA, ('Requisitos acordados', 'Validación funcional', 'Seguridad aplicable', 'Compatibilidad e impacto') if es else
-                     ('Agreed requirements', 'Functional validation', 'Applicable security', 'Compatibility and impact')))
+    labels = dict(zip(CRITERIA + OPTIONAL_CRITERIA,
+                      ('Requisitos acordados', 'Validación funcional', 'Seguridad aplicable', 'Compatibilidad e impacto',
+                       'Estándares del proyecto') if es else
+                      ('Agreed requirements', 'Functional validation', 'Applicable security', 'Compatibility and impact',
+                       'Project standards')))
     requester = report['requester']
     attribution = (('Generado por IA en nombre de ' if es else 'AI-generated on behalf of ') + _escape(requester) + '.') if requester else (
         'Generado por IA. Persona solicitante no identificada.' if es else 'AI-generated. Requester not identified.')
@@ -783,7 +801,10 @@ def render_report(report, repo, language=None):
              '**' + ('Motivo' if es else 'Reason') + ':** ' + _escape(report['reason']), '',
              '| ' + ('Criterio | Evaluación | Evidencia o pendiente' if es else 'Criterion | Evaluation | Evidence or pending work') + ' |',
              '| --- | --- | --- |']
-    for key in CRITERIA:
+    # Standards follows requirements: the two review axes, spec then standards, read together.
+    for key in ('requirements',) + OPTIONAL_CRITERIA + CRITERIA[1:]:
+        if key not in report['criteria']:
+            continue
         item = report['criteria'][key]
         lines.append('| ' + labels[key] + ' | ' + states[item['status']] + ' | ' + _escape(item['evidence']) + ' |')
     lines.extend(['', '## ' + ('Alcance capturado' if es else 'Captured scope'), ''])
@@ -813,6 +834,9 @@ def render_report(report, repo, language=None):
         if item.get('path'):
             loc = ' ' + _code(item['path'] + (':' + str(item['line']) if item.get('line') else ''))
         lines.append('- ' + _escape(item['id']) + ': ' + item['status'] + tag_text + loc + '. ' + _escape(item['evidence']))
+        if item.get('standard'):
+            lines.append('  - ' + ('Regla' if es else 'Rule') + ': ' + _code(item['standard']['file']) + ' § ' +
+                         _escape(item['standard']['section']))
         detail_labels = (
             ('conditions', 'Condiciones', 'Conditions'),
             ('impact', 'Impacto', 'Impact'),

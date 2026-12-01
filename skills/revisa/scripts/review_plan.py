@@ -522,6 +522,20 @@ def _check_finding(item) -> None:
         raise PlanError('INVALID_FINDING_PATH')
     if line is not None and (type(line) is not int or line < 1):
         raise PlanError('INVALID_FINDING_LINE')
+    standard = item.get('standard')
+    if standard is not None and (
+            not isinstance(standard, dict) or set(standard) != {'file', 'section'}
+            or not isinstance(standard['file'], str) or not _safe_relative_path(standard['file'])
+            or not isinstance(standard['section'], str) or not standard['section'].strip()):
+        raise PlanError('FINDINGS_INVALID')
+
+
+def _rule_text(finding: dict) -> str | None:
+    """The cited coding-standards rule as `file` § section, or None."""
+    standard = finding.get('standard')
+    if not standard:
+        return None
+    return f"`{standard['file']}` § {_one_line(standard['section'])}"
 
 
 def _format_inline_body(finding: dict, language: str = 'es') -> str:
@@ -530,6 +544,8 @@ def _format_inline_body(finding: dict, language: str = 'es') -> str:
     severity = finding.get('severity')
     header = f'**[{fid}]' + (f' ({severity})' if severity else '') + '**'
     parts = [header, finding['evidence'].strip()]
+    if _rule_text(finding):
+        parts.append(('**Regla:** ' if es else '**Rule:** ') + _rule_text(finding))
     if finding.get('conditions'):
         parts.append(('**Condiciones:** ' if es else '**Conditions:** ') + finding['conditions'].strip())
     if finding.get('impact'):
@@ -546,6 +562,8 @@ def _format_orca_note_text(finding: dict) -> str:
     severity = finding.get('severity')
     prefix = f'[{fid}' + (f'/{severity}' if severity else '') + '] '
     text = prefix + finding['evidence'].strip()
+    if _rule_text(finding):
+        text += ' Rule: ' + _rule_text(finding).replace('`', '')
     if finding.get('minimal_fix'):
         text += ' Fix: ' + finding['minimal_fix'].strip()
     return _one_line(text)
@@ -639,6 +657,8 @@ def build_pr_review_payload(
                 location = f"{item['path']}:{item['line']}"
             sev = f" ({item['severity']})" if item.get('severity') else ''
             text = f"- **{item['id']}**{sev} `{location}`: {_one_line(item['evidence'])}"
+            if _rule_text(item):
+                text += f" — {'Regla' if es else 'Rule'}: {_rule_text(item)}"
             if item.get('minimal_fix'):
                 label = 'Corrección mínima' if es else 'Minimal fix'
                 text += f" — {label}: {_one_line(item['minimal_fix'])}"

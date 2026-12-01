@@ -1,8 +1,8 @@
 # PEQA workflows
 
-Siete skills para decidir, implementar con agentes, diseñar interfaces, revisar, redactar documentos formales en lenguaje claro y conservar contexto entre sesiones. Funcionan en **Codex y Claude Code**, también dentro de **T3 Code** y de **Orca**, con integración propia en ambos. Se adaptan al proyecto donde los uses.
+Ocho skills para decidir, implementar con agentes, diseñar interfaces, revisar, mantener estándares de código, redactar documentos formales en lenguaje claro y conservar contexto entre sesiones. Funcionan en **Codex y Claude Code**, también dentro de **T3 Code** y de **Orca**, con integración propia en ambos. Se adaptan al proyecto donde los uses.
 
-`0.25.0` · Borrador público para revisión manual · [Licencia MIT](LICENSE)
+`0.26.0` · Borrador público para revisión manual · [Licencia MIT](LICENSE)
 
 ## Para quién es
 
@@ -45,6 +45,7 @@ Las consultas punteadas se usan cuando aportan al trabajo. También puedes invoc
 - Al empezar, `dirige` lee el catálogo de [memoria](#memoria-entre-sesiones) y extrae las notas pertinentes para el encargo. Las contrasta con el estado actual antes de decidir con ellas y pasa a cada subagente las que le sirven, con su procedencia y como contexto, no como órdenes. Sin memoria continúa sin crearla, y el informe final dice qué notas influyeron.
 - `idea` cubre producto e implementación, recomienda respuestas y limita la conversación a **3 rondas por iniciativa**.
 - Cuando el cambio construye o rediseña interfaz, `dirige` te pregunta si quieres el flujo completo de `ui-design` o un cambio rápido, salvo que ya lo hayas dicho. Con el completo, el padre fija la dirección visual y el inventario del sistema de diseño antes de repartir, y puntúa el resultado. Con el rápido, cada hijo aplica el cambio con los tokens y componentes que ya existen y muestra una captura. En los dos, tokens, tema y componentes compartidos tienen un solo propietario. Consulta [diseño de interfaces](#diseño-de-interfaces).
+- Desde `0.26.0`, `dirige` implementa con los `CODING_STANDARDS.md` que rigen las rutas que va a tocar, del padre y del hijo, y `revisa` revisa en dos ejes: **spec** (¿construyó lo pedido, ni más ni menos?) y **estándares** (¿cumple esas reglas?), citando en cada hallazgo el archivo y la sección de la regla. Sin estándares, ambos trabajan como antes y lo dicen. Consulta [estándares de código](#estándares-de-código).
 - Desde `0.25.0`, `dirige` aplica una compuerta obligatoria con `revisa` antes de dar por completa la entrega, proponer el merge o mezclar. Cubre todo cambio que pueda alterar comportamiento: código, configuración, esquemas, migraciones, dependencias, CI, infraestructura e instrucciones para agentes. Solo se omite si todo el diff es cosmético (formato, erratas o documentación para personas) o si pides saltarla, y el informe final dice cuál de los dos casos aplicó. Una revisión que pide cambios o queda incompleta deja en suspenso un merge ya pedido hasta que lo confirmes.
 - Desde `0.25.0`, `revisa` te deja elegir en una sola ronda de preguntas entre **cuatro modelos revisores** (**Astra 6.2** recomendado para backend y lógica compleja, **Opus 5.5** y **Neon 4** para uso general y frontend/full-stack, y **Sol 6.2** para tareas simples) y **dos profundidades** (`lite` para revisión funcional rápida y `deep` con seguridad OWASP Top 10 / NIST SSDF y blast radius completo). Cuando el host expone el modelo de la sesión actual, recomienda un modelo distinto que encaje con el dominio; si no lo expone, lo declara y recomienda por dominio y complejidad. Un modelo sin ruta en tu entorno aparece como no disponible y no se recomienda. Si tu pedido ya dice modelo y profundidad, no pregunta. Mantiene el límite de **3 revisiones independientes por PR como máximo**, incluidas repetidas, fallidas y canceladas. El padre decide qué corregir; se descartan detalles menores y ampliaciones de alcance.
 - Si el cambio ya tiene PR, `revisa` publica el informe consolidado estandarizado en el PR (siempre como revisión `COMMENT`, nunca `APPROVE` ni `REQUEST_CHANGES` automáticos, y sin detalles de explotación en repos públicos) además de conservar el registro en local; sin PR, lo conserva en local. Hasta `0.24.0` preguntaba antes de publicar; ahora publica sin preguntar, salvo que le pidas no hacerlo. Al invocar `revisa <URL-del-PR>` directamente, publica en una sola revisión el resumen general y comentarios en línea (`path:line`) sobre cada línea del diff que falle validaciones, listando en el resumen los hallazgos fuera del diff.
@@ -66,6 +67,7 @@ En T3 se usan las capacidades de **Orchestrator V2** según las reglas del entor
 | [memoria-guardar](skills/memoria-guardar/SKILL.md) | "Guarda cómo desplegamos este servicio". |
 | [memoria-extraer](skills/memoria-extraer/SKILL.md) | "Recupera lo que sabemos de DevOps en este proyecto". |
 | [lenguaje-claro-formal-es](skills/lenguaje-claro-formal-es/SKILL.md) | "Revisa esta cotización antes de enviarla al cliente". |
+| [estandares](skills/estandares/SKILL.md) | "Crea los estándares de código de este repo y de sus submódulos" o "convierte los comentarios de este PR en reglas". |
 
 ## Diseño de interfaces
 
@@ -156,6 +158,48 @@ Desde `0.24.0`, `lenguaje-claro-formal-es` redacta o revisa en español document
 
 Complementa a `unslop`, un skill aparte que no forma parte de este plugin: `unslop` quita lo que suena a IA y este skill cuida el tono formal y el lenguaje claro. Incluye un resumen de esas reglas, así que funciona sin `unslop` instalado. [Reglas](skills/lenguaje-claro-formal-es/SKILL.md) · [Fuentes](skills/lenguaje-claro-formal-es/references/fuentes.md).
 
+## Estándares de código
+
+Desde `0.26.0`, cada repositorio puede tener un `CODING_STANDARDS.md` en su raíz: las reglas de cómo debe quedar su código, escritas para que un revisor las compruebe en un diff. `AGENTS.md` dice cómo trabajar en el repositorio y apunta al estándar. `dirige` implementa con él, `revisa` revisa contra él y `estandares` lo crea, lo mantiene y le añade lo que aprendes en cada revisión humana.
+
+```mermaid
+flowchart TD
+    accTitle: Cómo circulan los estándares de código
+    accDescr: estandares crea el CODING_STANDARDS.md de cada repositorio desde su stack. dirige resuelve qué estándares rigen las rutas que va a tocar y los pasa a cada subagente. revisa comprueba el cambio en dos ejes, spec y estándares, y cada hallazgo de estándares cita su regla. Tras la revisión humana, la retro de estandares propone reglas nuevas, que vuelven al estándar si las apruebas, y sugiere cuáles pasar a linters o tipos.
+
+    stack["Stack del repositorio<br/>Configuración y código"]
+    estandar["CODING_STANDARDS.md<br/>Uno por repositorio"]
+    dirige["dirige<br/>Briefs con las reglas<br/>de cada ruta"]
+    revisa["revisa<br/>Ejes spec y estándares"]
+    humana["Revisión humana<br/>Comentarios en el PR"]
+    retro["Retro de estandares<br/>Propone reglas"]
+    linters["Linters y tipos<br/>Comprobación automática"]
+
+    stack -->|"estandares crea<br/>o actualiza"| estandar
+    estandar --> dirige --> revisa --> humana --> retro
+    retro -->|"Si lo apruebas"| estandar
+    retro -.->|"Lo automatizable"| linters
+```
+
+- **Formato.** Secciones por tema y una regla por viñeta. Las reglas son obligatorias; las que empiezan con `Recomendada:` se revisan sin bloquear. Una regla que ya comprueba un linter lleva `(automatizada: …)` y no se revisa a mano mientras ese check corra.
+- **`dirige`.** Antes de dividir, un helper dice qué estándares rigen cada ruta prevista. Cada brief nombra los archivos y secciones que su subagente debe leer antes de editar, y el informe final dice cuáles se aplicaron.
+- **`revisa`.** En `lite` y en `deep`, el informe suma el criterio «Estándares del proyecto» al de requisitos. Un hallazgo de estándares cita `archivo § sección`, también en los comentarios en línea del PR. Una regla incumplida en código que el cambio no tocó queda fuera.
+- **`estandares`.** Crea o actualiza el archivo desde el stack: manifiestos, configuración de linters y tipos, CI y las convenciones que el código ya sigue, con su fuente. Su **retro** lee los comentarios humanos de un PR y propone, uno por uno, reglas nuevas o comprobaciones automáticas. Nada se escribe sin tu aprobación, y todo termina en un PR.
+
+### En un padre con submódulos
+
+Cada hijo tiene su estándar, con las reglas de su stack. El del padre lleva las reglas comunes y una tabla de enrutamiento: qué archivo rige cada ruta y cuándo. El `AGENTS.md` del padre manda leer el estándar del hijo antes de editarlo, así que quien abre `dirige` en el padre lo ve desde el principio.
+
+```markdown
+## Enrutamiento
+| Ruta | Estándar | Stack | Cuándo aplica |
+| --- | --- | --- | --- |
+| `services/api/` | `services/api/CODING_STANDARDS.md` | FastAPI | Todo cambio bajo `services/api/` |
+| `apps/web/` | `apps/web/CODING_STANDARDS.md` | TanStack Start | Todo cambio bajo `apps/web/` |
+```
+
+Un cambio en `services/api/` aplica las reglas comunes del padre y las de la API; uno en `apps/web/`, las comunes y las del frontend. Un hijo sin inicializar tiene estándar desconocido, no vacío, y la revisión lo declara. [Formato, enrutamiento y helper](references/coding-standards.md) · [Retro](skills/estandares/references/retro.md) · [Automatizar reglas](skills/estandares/references/automatizar.md).
+
 ## Evidencia visual
 
 Desde `0.11.0`, `dirige` y `revisa` acompañan cada cambio con evidencia visual: capturas de pantalla si cambia la interfaz y un diagrama antes/después si cambia el comportamiento sin interfaz. Se muestra en la sesión, va en la descripción del PR y acompaña los hallazgos de la revisión.
@@ -214,6 +258,8 @@ flowchart TD
 Solo los hijos modificados necesitan PR. Con submódulos anidados se sigue el orden desde los más profundos hacia arriba. El padre puede quedar como borrador mientras se integran los hijos; si un squash o rebase cambia sus SHAs, se actualizan los punteros y se comprueba la combinación final antes de fusionar el padre. [Workflow completo](references/submodules.md).
 
 Cuando pidas guardar memoria de esta arquitectura, se conserva en el padre el contexto transversal: servicios, rutas relativas, responsabilidades y contratos, con sus fuentes. Las notas propias de un hijo conservan su procedencia. Puedes seguir trabajando únicamente en un hijo si ese es tu alcance.
+
+Cada hijo puede tener su `CODING_STANDARDS.md` y el padre una tabla que dice cuál rige cada ruta; `dirige` y `revisa` aplican el del padre y el del hijo que toca el cambio. Consulta [en un padre con submódulos](#en-un-padre-con-submódulos).
 
 ## Memoria entre sesiones
 
@@ -305,7 +351,7 @@ Desde la versión 0.9.0, los skills se llaman `dirige`, `idea`, `revisa`, `memor
 
 En `0.16.0`, `memoria-recuerda` pasa a llamarse `memoria-guardar`, para que el nombre diga qué hace frente a `memoria-extraer`. Invócalo como `/peqa-workflows:memoria-guardar` en Claude Code o `$peqa-workflows:memoria-guardar` en Codex; el nombre anterior deja de existir y no hay alias. Pedir «guarda…» o «recuerda que…» lo activa; «¿recuerdas…?» o «¿qué sabemos de…?» activan `memoria-extraer`. Las notas guardadas no cambian de ruta, y el registro de uso agrupa los eventos antiguos bajo el nombre nuevo. Si Codex y Claude Code trabajan en el mismo repositorio, actualiza los dos: una versión anterior no lee el registro de uso con el nombre nuevo.
 
-Las versiones `0.5.x` a `0.8.x` usaban nombres como `peqa-dirige`; en `0.9.0` pasa a `dirige`. Las memorias y los contadores de revisión conservan sus rutas y datos. El registro opcional de uso sigue leyendo los nombres históricos y agrupa sus eventos bajo los nombres actuales. `ui-design`, añadido en `0.13.0`, y `lenguaje-claro-formal-es`, añadido en `0.24.0`, no tienen nombre anterior.
+Las versiones `0.5.x` a `0.8.x` usaban nombres como `peqa-dirige`; en `0.9.0` pasa a `dirige`. Las memorias y los contadores de revisión conservan sus rutas y datos. El registro opcional de uso sigue leyendo los nombres históricos y agrupa sus eventos bajo los nombres actuales. `ui-design`, añadido en `0.13.0`, `lenguaje-claro-formal-es`, añadido en `0.24.0`, y `estandares`, añadido en `0.26.0`, no tienen nombre anterior.
 
 <details>
 <summary>Probar una copia local sin instalarla globalmente</summary>
@@ -345,4 +391,4 @@ Antes de añadir o modificar un skill, lee las [convenciones del proyecto](AGENT
 
 ## Fuentes
 
-La entrevista toma como referencia conceptual a [Matt Pocock](https://github.com/mattpocock/skills). Las instrucciones son propias. `ui-design` parte de una revisión del skill [`frontend-design`](https://github.com/anthropics/claude-plugins-public/tree/main/plugins/frontend-design) de Anthropic y de otros skills de diseño, y de las pruebas registradas en [sus escenarios](tests/ui-design-scenarios.md). Sus medidas de contraste y de pantallas nativas citan WCAG, Apple y Android en [crítica](skills/ui-design/references/critique.md) y [pantallas nativas](skills/ui-design/references/native.md#fuentes). `lenguaje-claro-formal-es` cita la norma ISO 24495-1, la Guía panhispánica y guías públicas de lenguaje claro en [sus fuentes](skills/lenguaje-claro-formal-es/references/fuentes.md). El empaquetado sigue las referencias de [OpenAI](https://developers.openai.com/plugins/build/plugins) y [Claude Code](https://code.claude.com/docs/en/plugins-reference); los contratos de T3 se citan en [herramientas del entorno](references/runtime-tools.md).
+La entrevista toma como referencia conceptual a [Matt Pocock](https://github.com/mattpocock/skills). Las instrucciones son propias. `ui-design` parte de una revisión del skill [`frontend-design`](https://github.com/anthropics/claude-plugins-public/tree/main/plugins/frontend-design) de Anthropic y de otros skills de diseño, y de las pruebas registradas en [sus escenarios](tests/ui-design-scenarios.md). Sus medidas de contraste y de pantallas nativas citan WCAG, Apple y Android en [crítica](skills/ui-design/references/critique.md) y [pantallas nativas](skills/ui-design/references/native.md#fuentes). Los dos ejes de revisión, spec y estándares, y la retro que lleva los comentarios de revisión humana al estándar o a un linter toman como referencia conceptual [esta entrevista](https://www.youtube.com/watch?v=mU8WKII1gpk) (minutos 37 a 43 y 49 a 52); `estandares` y su formato son propios. `lenguaje-claro-formal-es` cita la norma ISO 24495-1, la Guía panhispánica y guías públicas de lenguaje claro en [sus fuentes](skills/lenguaje-claro-formal-es/references/fuentes.md). El empaquetado sigue las referencias de [OpenAI](https://developers.openai.com/plugins/build/plugins) y [Claude Code](https://code.claude.com/docs/en/plugins-reference); los contratos de T3 se citan en [herramientas del entorno](references/runtime-tools.md).
