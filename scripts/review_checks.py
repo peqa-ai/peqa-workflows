@@ -10,10 +10,14 @@ Report schema 1 has exactly: schema_version, language, depth, recommendation,
 minimums, requester, reason, criteria, findings, tests, security, impact, scope,
 trace. depth is 'lite' or 'deep'; a report written before depth existed omits
 it and is read as 'deep', the only depth that contract had. criteria has
-requirements/tests/security/compatibility, each {status, evidence}. findings
-contains {id, material: bool, status, evidence} plus optional structured keys
-(severity, path, line, conditions, impact, minimal_fix, visible_flow,
-adjudication, security_exploitable: bool); line needs path. tests contains
+requirements/tests/security/compatibility, each {status, evidence}, plus an
+optional standards criterion (the coding-standards axis; reports written
+before it existed omit it). findings contains {id, material: bool, status,
+evidence} plus optional structured keys (severity, path, line, conditions,
+impact, minimal_fix, visible_flow, adjudication, security_exploitable: bool,
+standard: {file: relative path, section}); line needs path, a finding
+with standard needs the standards criterion, and an open material one makes
+that criterion not_met. tests contains
 {command, cwd: relative path, status, evidence}. security has string lists
 standards/controls/limitations. trace has models: string list, route: string,
 cr: string list, plus optional metadata keys (pr_url, base, head,
@@ -58,6 +62,8 @@ MAX_DEPTH = 16
 MAX_SECONDS = 45
 GIT_SECONDS = 8
 CRITERIA = ('requirements', 'tests', 'security', 'compatibility')
+# The coding-standards axis; optional so reports written before it stay valid.
+OPTIONAL_CRITERIA = ('standards',)
 DEPTHS = ('lite', 'deep')
 SEVERITIES = ('critical', 'high', 'medium', 'low')
 STATUSES = ('met', 'not_met', 'not_verified', 'not_applicable')
@@ -71,7 +77,8 @@ ROOT_OPTIONAL = {'depth'}
 LEGACY_DEPTH = 'deep'
 FINDING_REQUIRED = {'id', 'material', 'status', 'evidence'}
 FINDING_OPTIONAL = {'severity', 'path', 'line', 'conditions', 'impact',
-                    'minimal_fix', 'visible_flow', 'adjudication', 'security_exploitable'}
+                    'minimal_fix', 'visible_flow', 'adjudication', 'security_exploitable',
+                    'standard'}
 TRACE_REQUIRED = {'models', 'route', 'cr'}
 TRACE_OPTIONAL = {'pr_url', 'base', 'head', 'requested_model', 'effective_model',
                   'requested_effort', 'effective_effort', 'session_model', 'fallback'}
@@ -493,6 +500,12 @@ def _text(value):
         ord(char) < 32 and char not in '\n\t\r' for char in value)
 
 
+def _standard(value):
+    """A cited rule: the standards file relative to the root and its section heading."""
+    return _shape(value, ('file', 'section')) and _relative(value['file']) and _text(value['section']) \
+        and '\n' not in value['section']
+
+
 def _strings(value, nonempty=False):
     return type(value) is list and len(value) <= 1000 and (bool(value) or not nonempty) and all(_text(item) for item in value)
 
@@ -559,7 +572,7 @@ def validate_report(report, repo):
     if not _text(report['reason']) or not _text(report['impact']):
         error('EVIDENCE_REQUIRED')
     criteria = report['criteria']
-    if not _shape(criteria, CRITERIA):
+    if not _shape(criteria, CRITERIA, OPTIONAL_CRITERIA):
         error('CRITERIA_INVALID')
     else:
         for item in criteria.values():
@@ -584,12 +597,22 @@ def validate_report(report, repo):
             elif ('severity' in item and item['severity'] not in SEVERITIES) or (
                     'path' in item and not _relative(item['path'])) or (
                     'line' in item and (type(item['line']) is not int or item['line'] < 1 or 'path' not in item)) or (
-                    'security_exploitable' in item and type(item['security_exploitable']) is not bool) or any(
+                    'security_exploitable' in item and type(item['security_exploitable']) is not bool) or (
+                    'standard' in item and not _standard(item['standard'])) or any(
                     key in item and not _text(item[key])
                     for key in ('conditions', 'impact', 'minimal_fix', 'visible_flow', 'adjudication')):
                 error('FINDINGS_INVALID')
+            elif 'standard' in item and type(criteria) is dict and 'standards' not in criteria:
+                error('STANDARDS_CRITERION_REQUIRED')
             else:
                 identifiers.add(item['id'])
+        # An open mandatory rule violation makes the standards axis not_met, whatever else is pending.
+        standards_status = criteria.get('standards', {}).get('status') if type(criteria) is dict and type(
+            criteria.get('standards')) is dict else None
+        if standards_status in ('met', 'not_applicable', 'not_verified') and any(
+                type(item) is dict and item.get('standard') and item.get('material') is True and
+                item.get('status') == 'open' for item in findings):
+            error('STANDARDS_CONTRADICTION')
     tests = report['tests']
     if type(tests) is not list or not tests or len(tests) > 1000:
         error('TESTS_INVALID')
@@ -623,7 +646,7 @@ def validate_report(report, repo):
         current = None
     structural = any(code not in ('SCOPE_STALE',) for code in errors)
     if not structural:
-        states = [criteria[key]['status'] for key in CRITERIA]
+        states = [criteria[key]['status'] for key in CRITERIA + OPTIONAL_CRITERIA if key in criteria]
         failure = ('not_met' in states or any(item['material'] and item['status'] == 'open' for item in findings)
                    or any(item['status'] == 'failed' for item in tests))
         no_functional_tests = criteria['tests']['status'] == 'not_applicable'
@@ -699,7 +722,7 @@ def template(repo, language='es', depth='deep'):
     pending = 'Pendiente de aportar evidencia.' if language == 'es' else 'Evidence has not been supplied.'
     return {'schema_version': 1, 'language': language, 'depth': depth, 'recommendation': 'review_incomplete',
             'minimums': 'not_verified', 'requester': None, 'reason': pending,
-            'criteria': {key: {'status': 'not_verified', 'evidence': pending} for key in CRITERIA},
+            'criteria': {key: {'status': 'not_verified', 'evidence': pending} for key in CRITERIA + OPTIONAL_CRITERIA},
             'findings': [], 'tests': [{'command': 'Not selected', 'cwd': '.', 'status': 'not_run', 'evidence': pending}],
             'security': {'standards': [], 'controls': [], 'limitations': [pending]},
             'impact': pending, 'scope': snapshot(repo),
@@ -714,7 +737,8 @@ def _escape(value):
 
 def _code(value):
     text = str(value).replace('\r', '').replace('\n', ' ')
-    fence = '``' if '`' in text else '`'
+    # Longer than any backtick run inside, so the text stays one literal code span.
+    fence = '`' * (max((len(run) for run in re.findall(r'`+', text)), default=0) + 1)
     if text.startswith('`') or text.endswith('`'):
         text = ' ' + text + ' '
     return fence + text + fence
@@ -739,11 +763,53 @@ def _header_model_summary(trace, es):
     return '; '.join(_escape(item) for item in trace['models'])
 
 
-def render_report(report, repo, language=None):
-    """Produce Markdown only after validation; never execute reported commands."""
+# Fields the validator already holds to a PR URL or a path relative to the checkout.
+VALIDATED_LOCATIONS = ('pr_url', 'path', 'file', 'cwd')
+
+
+def _redact_root(value, local_root):
+    """Every string in the record with the checkout root removed, before any Markdown escape.
+
+    Escaping first would put backslashes inside the root (`proyecto\\-uno`) and a later redaction of
+    the rendered text would no longer find it. Whitespace in the root matches any whitespace run.
+    """
+    if not local_root:
+        return value
+    expanded = os.path.expanduser(local_root)  # a literal ~ would otherwise resolve under the cwd
+    prefixes = sorted({candidate.rstrip('/') for candidate in (os.path.abspath(expanded), os.path.realpath(expanded))
+                       if len(candidate.rstrip('/')) > 1}, key=len, reverse=True)
+    # The root must start a path (not the end of src/app or of a URL), and it ends at a slash or where
+    # no name character follows; a closing underscore also ends it, while /app_old does not.
+    # Also right after file:// or a short option glued to the path (-I/root), where '/' or a letter precede it.
+    start = r'(?:(?<=file://)|(?<=(?:^|(?<=\s))-[A-Za-z])|(?<![^\W_])(?<![./-]))'
+    patterns = [re.compile(start +
+                           ''.join(r'\s+' if run.isspace() else re.escape(run) for run in re.findall(r'\s+|\S', prefix))
+                           + r'(?:(/)|(?![A-Za-z0-9-]|_[A-Za-z0-9-]))') for prefix in prefixes]
+
+    def clean(item, key=None):
+        if key in VALIDATED_LOCATIONS:
+            return item  # the PR URL and relative paths were validated; redacting could only corrupt them
+        if isinstance(item, str):
+            for pattern in patterns:
+                item = pattern.sub(lambda match: '' if match.group(1) else '<repo>', item)
+            return item
+        if isinstance(item, list):
+            return [clean(entry) for entry in item]
+        if isinstance(item, dict):
+            return {name: clean(entry, name) for name, entry in item.items()}
+        return item
+    return clean(value)
+
+
+def render_report(report, repo, language=None, local_root=None):
+    """Produce Markdown only after validation; never execute reported commands.
+
+    With local_root, the publishable copy: the root is removed from every field before rendering.
+    """
     validation = validate_report(report, repo)
     if not validation['valid']:
         raise CheckError(','.join(validation['errors']))
+    report = _redact_root(report, local_root)
     language = language or report['language']
     if language not in ('es', 'en'):
         raise CheckError('LANGUAGE_INVALID')
@@ -753,8 +819,11 @@ def render_report(report, repo, language=None):
              'review_incomplete': 'Revisión incompleta' if es else 'Review incomplete'}
     states = dict(zip(STATUSES, ('Cumple', 'No cumple', 'No verificado', 'No aplica') if es else
                       ('Met', 'Not met', 'Not verified', 'Not applicable')))
-    labels = dict(zip(CRITERIA, ('Requisitos acordados', 'Validación funcional', 'Seguridad aplicable', 'Compatibilidad e impacto') if es else
-                     ('Agreed requirements', 'Functional validation', 'Applicable security', 'Compatibility and impact')))
+    labels = dict(zip(CRITERIA + OPTIONAL_CRITERIA,
+                      ('Requisitos acordados', 'Validación funcional', 'Seguridad aplicable', 'Compatibilidad e impacto',
+                       'Estándares del proyecto') if es else
+                      ('Agreed requirements', 'Functional validation', 'Applicable security', 'Compatibility and impact',
+                       'Project standards')))
     requester = report['requester']
     attribution = (('Generado por IA en nombre de ' if es else 'AI-generated on behalf of ') + _escape(requester) + '.') if requester else (
         'Generado por IA. Persona solicitante no identificada.' if es else 'AI-generated. Requester not identified.')
@@ -783,7 +852,10 @@ def render_report(report, repo, language=None):
              '**' + ('Motivo' if es else 'Reason') + ':** ' + _escape(report['reason']), '',
              '| ' + ('Criterio | Evaluación | Evidencia o pendiente' if es else 'Criterion | Evaluation | Evidence or pending work') + ' |',
              '| --- | --- | --- |']
-    for key in CRITERIA:
+    # Standards follows requirements: the two review axes, spec then standards, read together.
+    for key in ('requirements',) + OPTIONAL_CRITERIA + CRITERIA[1:]:
+        if key not in report['criteria']:
+            continue
         item = report['criteria'][key]
         lines.append('| ' + labels[key] + ' | ' + states[item['status']] + ' | ' + _escape(item['evidence']) + ' |')
     lines.extend(['', '## ' + ('Alcance capturado' if es else 'Captured scope'), ''])
@@ -813,6 +885,9 @@ def render_report(report, repo, language=None):
         if item.get('path'):
             loc = ' ' + _code(item['path'] + (':' + str(item['line']) if item.get('line') else ''))
         lines.append('- ' + _escape(item['id']) + ': ' + item['status'] + tag_text + loc + '. ' + _escape(item['evidence']))
+        if item.get('standard'):
+            lines.append('  - ' + ('Regla' if es else 'Rule') + ': ' + _code(item['standard']['file']) + ' § ' +
+                         _code(item['standard']['section']))
         detail_labels = (
             ('conditions', 'Condiciones', 'Conditions'),
             ('impact', 'Impacto', 'Impact'),
@@ -896,6 +971,7 @@ def main(argv=None):
         parser.add_argument('--report')
         parser.add_argument('--language', choices=('es', 'en'))
         parser.add_argument('--depth', choices=DEPTHS, default='deep')
+        parser.add_argument('--local-root', help='render: remove this checkout root from every field first')
         args = parser.parse_args(argv)
         if args.action in ('validate', 'render') and not args.report:
             raise CheckError('REPORT_REQUIRED')
@@ -906,7 +982,7 @@ def main(argv=None):
         else:
             report = load_report(args.report)
             if args.action == 'render':
-                print(render_report(report, args.repo, args.language), end='')
+                print(render_report(report, args.repo, args.language, args.local_root), end='')
                 return 0
             output = validate_report(report, args.repo)
         print(json.dumps(output, ensure_ascii=True, sort_keys=True))

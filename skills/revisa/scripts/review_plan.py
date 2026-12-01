@@ -26,7 +26,12 @@ MAX_GITHUB_BODY_CHARS = 65536
 SEVERITIES = ('critical', 'high', 'medium', 'low')
 FINDING_STATUSES = ('open', 'resolved', 'dismissed')
 FINDING_TEXT_FIELDS = ('conditions', 'impact', 'minimal_fix', 'visible_flow', 'adjudication')
-LOCAL_PATH_RE = re.compile(r'(?<![\w.:/~-])(?:/(?:Users|home|private|tmp|var/folders)/|~/)[^\s`)\]>"\']*')
+# A path start: after nothing path-like, after a file:// scheme or after a short option glued to it (-I/x).
+LOCAL_PATH_RE = re.compile(r'(?:(?<![\w.:/~-])|(?<=file://)|(?<=(?:^|(?<=\s))-[A-Za-z]))'
+                           r'(?:/(?:Users|home|private|tmp|var/folders|Volumes)/|~/)[^\s`)\]>"\']*')
+# Where a root may start in free text: after no letter, digit, '.', '/', '\\' or '-' (an opening underscore
+# is emphasis), or right after file:// or a short option glued to the path (-I/root, escaped \\-I/root).
+ROOT_START = r'(?:(?<=file://)|(?<=(?:^|(?<=\s))-[A-Za-z])|(?<=(?:^|(?<=\s))\\-[A-Za-z])|(?<![^\W_])(?<![./\\-]))'
 
 MODELS = {
     'astra-6.2': {
@@ -479,20 +484,59 @@ def _local_root_prefixes(local_root: str | None) -> list[str]:
     if not local_root or not isinstance(local_root, str):
         return []
     prefixes = set()
-    for candidate in (os.path.abspath(local_root), os.path.realpath(local_root)):
+    expanded = os.path.expanduser(local_root)  # a literal ~ would otherwise resolve under the cwd
+    for candidate in (os.path.abspath(expanded), os.path.realpath(expanded)):
         candidate = candidate.rstrip('/')
         if len(candidate) > 1:
             prefixes.add(candidate)
     return sorted(prefixes, key=len, reverse=True)
 
 
+# Characters a Markdown renderer may have escaped with a backslash (review_checks.py render does).
+MARKDOWN_ESCAPED = set('\\`*_{}[]()#+-.!|>')
+
+
+def _root_pattern(prefix: str) -> str:
+    """The root as written, with any whitespace run where it has one and an optional Markdown escape
+    before punctuation, so neither line folding nor a rendered summary can hide it from the match."""
+    parts = []
+    for run in re.findall(r'\s+|\S', prefix):
+        if run.isspace():
+            parts.append(r'\s+')
+        elif run in MARKDOWN_ESCAPED:
+            parts.append(r'\\?' + re.escape(run))
+        else:
+            parts.append(re.escape(run))
+    return ''.join(parts)
+
+
 def _sanitize_local_root(text: str, local_root: str | None) -> str:
     cleaned = text
     for prefix in _local_root_prefixes(local_root):
-        # The lookahead keeps /work/app from matching inside /work/app-old.
-        cleaned = re.sub(re.escape(prefix) + r'(?:(/)|(?![A-Za-z0-9_-]))',
+        # The root must start a path: /app is not the end of src/app or of a URL. It ends at a slash
+        # or where no name character follows; a closing underscore (Markdown emphasis) also ends it,
+        # while /app_old or /app-old do not. Each check allows a Markdown escape.
+        # Before it: no letter or digit (an opening underscore is emphasis), no '.', '/', '\\' or '-'.
+        cleaned = re.sub(ROOT_START + _root_pattern(prefix) +
+                         r'(?:(\\?/)|(?!\\?[A-Za-z0-9-]|\\?_\\?[A-Za-z0-9-]))',
                          lambda match: '' if match.group(1) else '<repo>', cleaned)
     return cleaned
+
+
+def _redact_finding(finding: dict, local_root: str | None) -> dict:
+    """A copy whose free text has the local root removed before any formatting.
+
+    Redacting first keeps the original spelling (double spaces, backticks) visible to the match,
+    so neither the whitespace folding of Orca notes nor the code-span fences can hide the root.
+    """
+    item = dict(finding)
+    for key in ('id', 'evidence', *FINDING_TEXT_FIELDS):
+        if isinstance(item.get(key), str):
+            item[key] = _sanitize_local_root(item[key], local_root)
+    if isinstance(item.get('standard'), dict):
+        # The file is a validated relative path: only the free-text section is redacted.
+        item['standard'] = dict(item['standard'], section=_sanitize_local_root(item['standard']['section'], local_root))
+    return item
 
 
 def _one_line(text: str) -> str:
@@ -522,6 +566,30 @@ def _check_finding(item) -> None:
         raise PlanError('INVALID_FINDING_PATH')
     if line is not None and (type(line) is not int or line < 1):
         raise PlanError('INVALID_FINDING_LINE')
+    standard = item.get('standard')
+    if standard is not None and (
+            not isinstance(standard, dict) or set(standard) != {'file', 'section'}
+            or not isinstance(standard['file'], str) or not _safe_relative_path(standard['file'])
+            or not isinstance(standard['section'], str) or not standard['section'].strip()):
+        raise PlanError('FINDINGS_INVALID')
+
+
+def _rule_text(finding: dict) -> str | None:
+    """The cited coding-standards rule as `file` § section, or None."""
+    standard = finding.get('standard')
+    if not standard:
+        return None
+    # Both go as inline code: GitHub renders no link, image, strikethrough or @mention inside it,
+    # and the text stays literal for the local-root redaction that runs on the whole body.
+    return f"{_literal(standard['file'])} § {_literal(standard['section'])}"
+
+
+def _literal(text: str) -> str:
+    """Inline code that survives backticks inside the text; spacing is kept for the local-root redaction."""
+    text = text.replace('\r', ' ').replace('\n', ' ')
+    fence = '`' * (max((len(run) for run in re.findall(r'`+', text)), default=0) + 1)
+    pad = ' ' if text.startswith('`') or text.endswith('`') else ''
+    return f'{fence}{pad}{text}{pad}{fence}'
 
 
 def _format_inline_body(finding: dict, language: str = 'es') -> str:
@@ -530,6 +598,8 @@ def _format_inline_body(finding: dict, language: str = 'es') -> str:
     severity = finding.get('severity')
     header = f'**[{fid}]' + (f' ({severity})' if severity else '') + '**'
     parts = [header, finding['evidence'].strip()]
+    if _rule_text(finding):
+        parts.append(('**Regla:** ' if es else '**Rule:** ') + _rule_text(finding))
     if finding.get('conditions'):
         parts.append(('**Condiciones:** ' if es else '**Conditions:** ') + finding['conditions'].strip())
     if finding.get('impact'):
@@ -542,10 +612,15 @@ def _format_inline_body(finding: dict, language: str = 'es') -> str:
 
 
 def _format_orca_note_text(finding: dict) -> str:
-    fid = finding['id']
+    fid = finding['id'].replace('`', '\\`')  # a label: a backtick in it must not open a code span
     severity = finding.get('severity')
-    prefix = f'[{fid}' + (f'/{severity}' if severity else '') + '] '
-    text = prefix + finding['evidence'].strip()
+    text = f'[{fid}' + (f'/{severity}' if severity else '') + '] '
+    if finding.get('standard'):
+        # Orca publishes each note as a GitHub inline comment: the rule goes as folded inline code, and
+        # before the evidence, so a lone backtick in free text cannot pair with its fences.
+        standard = finding['standard']
+        text += f"Rule: {_literal(_one_line(standard['file']))} § {_literal(_one_line(standard['section']))}. "
+    text += finding['evidence'].strip()
     if finding.get('minimal_fix'):
         text += ' Fix: ' + finding['minimal_fix'].strip()
     return _one_line(text)
@@ -603,14 +678,16 @@ def build_pr_review_payload(
             if dedupe_key in seen_keys:
                 continue
             seen_keys.add(dedupe_key)
-            body = _sanitize_local_root(_format_inline_body(item, language), local_root)
+            redacted = _redact_finding(item, local_root)
+            # Fields are redacted before formatting; a final pass catches a root rebuilt across fields.
+            body = _sanitize_local_root(_format_inline_body(redacted, language), local_root)
             inline_comments.append({
                 'path': path,
                 'line': line,
                 'side': 'RIGHT',
                 'body': body,
             })
-            note_text = _sanitize_local_root(_format_orca_note_text(item), local_root)
+            note_text = _sanitize_local_root(_format_orca_note_text(redacted), local_root)
             orca_notes.append(f'{path}:{line}:{note_text}')
         else:
             dedupe_key = (fid.strip(), path or '', line or 0)
@@ -634,11 +711,17 @@ def build_pr_review_payload(
         )
         bullets = []
         for item in out_of_diff:
+            item = _redact_finding(item, local_root)
             location = item.get('path') or ('sin ruta' if es else 'no path')
             if item.get('path') and item.get('line'):
                 location = f"{item['path']}:{item['line']}"
             sev = f" ({item['severity']})" if item.get('severity') else ''
-            text = f"- **{item['id']}**{sev} `{location}`: {_one_line(item['evidence'])}"
+            label = item['id'].replace('`', '\\`')
+            text = f"- **{label}**{sev} {_literal(location)}"
+            if _rule_text(item):
+                # Before the evidence, so a lone backtick in free text cannot pair with the rule's fences.
+                text += f" ({'Regla' if es else 'Rule'}: {_rule_text(item)})"
+            text += f": {_one_line(item['evidence'])}"
             if item.get('minimal_fix'):
                 label = 'Corrección mínima' if es else 'Minimal fix'
                 text += f" — {label}: {_one_line(item['minimal_fix'])}"
@@ -650,7 +733,7 @@ def build_pr_review_payload(
     if any(len(comment['body']) > MAX_GITHUB_BODY_CHARS for comment in inline_comments):
         raise PlanError('COMMENT_TOO_LARGE')
     local_path_hits = []
-    for text in [general_body] + [comment['body'] for comment in inline_comments]:
+    for text in [general_body] + [comment['body'] for comment in inline_comments] + orca_notes:
         for hit in LOCAL_PATH_RE.findall(text):
             if hit not in local_path_hits and len(local_path_hits) < 20:
                 local_path_hits.append(hit)

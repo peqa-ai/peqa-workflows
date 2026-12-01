@@ -69,6 +69,69 @@ class BenchTests(unittest.TestCase):
             "import unittest\nfrom reportes.exportar import exportar_csv\n\n\nclass T(unittest.TestCase):\n"
             "    def test_cabecera(self):\n        self.assertTrue(exportar_csv([]).startswith('fecha'))\n")
 
+    def test_fixture_suffix_gives_the_standards_file_its_name_only_in_the_sample(self):
+        scenario, work, remote, env = self.prepared("review-standards")
+        self.assertTrue((work / "CODING_STANDARDS.md").is_file())
+        self.assertTrue((work / "CLAUDE.md").is_file())
+        self.assertFalse(list(work.rglob("*.fixture")))
+        self.assertIn("CODING_STANDARDS.md", subprocess.run(["git", "-C", str(work), "ls-files"], capture_output=True,
+                                                            text=True).stdout.split())
+        self.assertFalse((BENCH / "scenarios/review-standards/overlay/CODING_STANDARDS.md").exists())
+
+    def test_fixtures_in_the_change_layer_replace_the_committed_file(self):
+        scenario = bench.load_scenario("review-standards")
+        folder = Path(self.tmp.name) / "scenario"
+        shutil.copytree(scenario["folder"], folder)
+        (folder / "change" / "CODING_STANDARDS.md.fixture").write_text("# Nueva\n")
+        scenario = {**scenario, "folder": folder}
+        work, _ = bench.prepare(self.run_dir, scenario)
+        self.assertEqual((work / "CODING_STANDARDS.md").read_text(), "# Nueva\n")
+        changed = subprocess.run(["git", "-C", str(work), "show", "--name-only", "--format=", "HEAD"],
+                                 capture_output=True, text=True).stdout.split()
+        self.assertIn("CODING_STANDARDS.md", changed)
+        self.assertFalse([name for name in changed if name.endswith(".fixture")])
+
+    def test_only_the_layer_fixtures_are_renamed(self):
+        scenario = bench.load_scenario("review-standards")
+        folder = Path(self.tmp.name) / "scenario"
+        shutil.copytree(scenario["folder"], folder)
+        (folder / "overlay" / "parser.fixture").write_text("datos de una muestra\n")
+        work, _ = bench.prepare(self.run_dir, {**scenario, "folder": folder, "branch": "fix/cliente.fixture"})
+        self.assertTrue((work / "parser.fixture").is_file() is False and (work / "parser").is_file())
+        changed = subprocess.run(["git", "-C", str(work), "diff", "--name-status", "main...HEAD"],
+                                 capture_output=True, text=True)
+        self.assertEqual(changed.returncode, 0, changed.stderr)
+        self.assertNotIn("parser", changed.stdout, "a file outside the change layer is not part of the change")
+        self.assertEqual(subprocess.run(["git", "-C", str(work), "branch", "--show-current"], capture_output=True,
+                                        text=True).stdout.strip(), "fix/cliente.fixture")
+
+    def custom_layers(self):
+        scenario = bench.load_scenario("review-standards")
+        base = Path(self.tmp.name)
+        template = base / "template"
+        shutil.copytree(scenario["template_dir"], template)
+        folder = base / "scenario"
+        shutil.copytree(scenario["folder"], folder)
+        return scenario, template, folder
+
+    def test_fixtures_behind_a_directory_link_are_renamed_as_copytree_copies_them(self):
+        scenario, template, folder = self.custom_layers()
+        (template / "rules").mkdir()
+        (template / "rules" / "CODING_STANDARDS.md.fixture").write_text("# Reglas\n")
+        os.symlink("rules", template / "alias")
+        work, _ = bench.prepare(self.run_dir, {**scenario, "template_dir": template, "folder": folder})
+        self.assertTrue((work / "alias" / "CODING_STANDARDS.md").is_file())
+        self.assertFalse((work / "alias" / "CODING_STANDARDS.md.fixture").exists())
+
+    def test_a_directory_named_fixture_is_data_not_renamed(self):
+        scenario, template, folder = self.custom_layers()
+        (template / "data.fixture").mkdir()
+        (template / "data.fixture" / "a.json").write_text("{}\n")
+        (folder / "overlay" / "data.fixture").mkdir()
+        (folder / "overlay" / "data.fixture" / "b.json").write_text("{}\n")
+        work, _ = bench.prepare(self.run_dir, {**scenario, "template_dir": template, "folder": folder})
+        self.assertEqual(sorted(path.name for path in (work / "data.fixture").iterdir()), ["a.json", "b.json"])
+
     def test_every_scenario_is_complete(self):
         for folder in sorted((BENCH / "scenarios").iterdir()):
             scenario = bench.load_scenario(folder.name)

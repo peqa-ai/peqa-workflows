@@ -23,8 +23,8 @@ Completa el JSON con evidencia observada y decisiones del padre. Usa `en` para i
 - `depth`: `lite` o `deep`. Un registro anterior a `0.25.0` no lo trae y se lee como `deep`, la única profundidad de entonces.
 - `recommendation`: `approval_recommended`, `changes_required` o `review_incomplete`; `minimums`: `met`, `not_met` o `not_verified`.
 - `requester`: nombre confirmado o `null`; `reason` e `impact`: explicación y alcance causal.
-- `criteria`: `requirements`, `tests`, `security`, `compatibility`; cada uno tiene `status` y `evidence`. Los estados añaden `not_applicable`, que necesita justificación (por ejemplo `security` en una revisión `lite` sin defectos obvios).
-- `findings`: objetos con `id`, `material`, `status` (`open`, `resolved`, `dismissed`) y `evidence`, más claves opcionales estructuradas (`severity`, `path`, `line`, `conditions`, `impact`, `minimal_fix`, `visible_flow`, `adjudication`, `security_exploitable`). `line` exige `path`; `security_exploitable` es un booleano que usa [la publicación en el PR](../skills/revisa/references/report.md#revisión-directa-por-url-de-pr) y no aparece en el render.
+- `criteria`: `requirements`, `tests`, `security`, `compatibility` y, desde `0.26.0`, `standards`, el eje de [estándares de código](coding-standards.md#revisar-contra-estándares); cada uno tiene `status` y `evidence`. El template incluye `standards`; un registro anterior no lo trae y sigue siendo válido. Los estados añaden `not_applicable`, que necesita justificación (por ejemplo `security` en una revisión `lite` sin defectos obvios, o `standards` sin `CODING_STANDARDS.md` que rija las rutas cambiadas).
+- `findings`: objetos con `id`, `material`, `status` (`open`, `resolved`, `dismissed`) y `evidence`, más claves opcionales estructuradas (`severity`, `path`, `line`, `conditions`, `impact`, `minimal_fix`, `visible_flow`, `adjudication`, `security_exploitable`, `standard`). `line` exige `path`; `standard` es `{"file": "<ruta relativa>", "section": "<encabezado>"}` con la regla incumplida y exige el criterio `standards`; `security_exploitable` es un booleano que usa [la publicación en el PR](../skills/revisa/references/report.md#revisión-directa-por-url-de-pr) y no aparece en el render.
 - `tests`: objetos con `command`, `cwd` relativo al proyecto, `status` (`passed`, `failed`, `not_run`, `partial`, `no_tests`) y `evidence`. Incluye resultados y pendientes relevantes.
 - `security`: listas de texto `standards`, `controls`, `limitations`, con versiones, IDs, resultados y fuentes según [seguridad del review](../skills/revisa/references/security.md).
 - `trace`: listas de texto `models` y `cr`, y texto `route`, más metadatos opcionales (`pr_url`, `base`, `head`, `requested_model`, `effective_model`, `requested_effort`, `effective_effort`, `session_model`, `fallback`); distingue configuración solicitada y efectiva, contador por PR y sus fuentes.
@@ -35,6 +35,7 @@ Después de integrar las conclusiones, ejecuta:
 ```sh
 python3 "$PEQA_PLUGIN/scripts/review_checks.py" validate --repo "$PEQA_REPO" --report "$PEQA_REPORT"
 python3 "$PEQA_PLUGIN/scripts/review_checks.py" render --repo "$PEQA_REPO" --report "$PEQA_REPORT"
+python3 "$PEQA_PLUGIN/scripts/review_checks.py" render --repo "$PEQA_REPO" --report "$PEQA_REPORT" --local-root "$PEQA_REPO"  # copia publicable
 ```
 
 `validate` devuelve `valid` y códigos de error; exit 0 significa registro coherente y vigente, no aprobación. Un informe que requiere cambios o declara revisión incompleta también puede ser válido. `render` valida antes de producir el [consolidado](../skills/revisa/references/report.md), conservando la recomendación y sus límites. Entrega ese resultado o adapta su presentación manteniendo los mismos datos.

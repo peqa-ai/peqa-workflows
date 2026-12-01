@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "peqa-workflows",
-  "version": "0.25.0",
-  "description": "Skills reutilizables para dirigir, revisar, cuestionar ideas, diseñar interfaces, redactar documentos formales en lenguaje claro y guardar o recuperar memoria de cualquier proyecto.",
+  "version": "0.26.0",
+  "description": "Skills reutilizables para dirigir, revisar, cuestionar ideas, diseñar interfaces, redactar documentos formales en lenguaje claro, mantener estándares de código y guardar o recuperar memoria de cualquier proyecto.",
   "license": "MIT",
   "author": {
     "name": "PEQA"
@@ -14,6 +14,7 @@
     "project-memory",
     "design-system",
     "t3-code",
-    "plain-language"
+    "plain-language",
+    "coding-standards"
   ]
 }

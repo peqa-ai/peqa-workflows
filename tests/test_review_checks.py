@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 import os
 from pathlib import Path
 import shutil
@@ -323,6 +324,105 @@ class ReviewChecksTests(unittest.TestCase):
         self.assertFalse(scope['coverage']['complete'])
         self.assertNotIn('outside secret', json.dumps(scope))
 
+    def test_publishable_render_keeps_validated_urls_and_relative_paths(self):
+        report = self.report()
+        report['trace']['pr_url'] = 'https://github.com/demo/app/pull/35'
+        report['reason'] = 'Ver /app/data y src/app/file.py.'
+        report['findings'] = [{'id': 'S1', 'material': False, 'status': 'open', 'evidence': 'x',
+                               'path': 'src/app/file.py', 'line': 3}]
+        published = self.cli('render', '--language', 'es', '--local-root', '/app', report=report).stdout
+        self.assertIn('https://github.com/demo/app/pull/35', published)
+        self.assertIn('`src/app/file.py:3`', published)
+        self.assertIn('src/app/file\\.py', published, 'a relative path in free text is not the root')
+        self.assertNotIn('/app/data', published)
+        home = os.path.expanduser('~')
+        report['reason'] = f'Ver {home}/proyecto/a.txt.'
+        tilde = self.cli('render', '--language', 'es', '--local-root', '~/proyecto', report=report).stdout
+        self.assertNotIn(home.replace('-', '\\-').replace('.', '\\.'), tilde)
+
+    def test_publishable_render_redacts_the_root_in_file_uris_and_short_options(self):
+        report = self.report()
+        report['reason'] = 'Captura en file:///app/out/index.html; compila con cc -I/app/inc.'
+        report['trace']['pr_url'] = 'https://github.com/demo/app/pull/35'
+        published = self.cli('render', '--language', 'es', '--local-root', '/app', report=report).stdout
+        self.assertNotIn('/app/out', published)
+        self.assertNotIn('/app/inc', published)
+        self.assertIn('https://github.com/demo/app/pull/35', published)
+
+    def test_publishable_render_removes_the_root_before_escaping(self):
+        report = self.report()
+        root = str(self.repo)
+        report['reason'] = f'Ver {root}/sub-dir/a.txt.'
+        report['criteria']['standards'] = {'status': 'met', 'evidence': 'Aplicado.'}
+        report['findings'] = [{'id': 'S1', 'material': False, 'status': 'open', 'evidence': 'x',
+                               'standard': {'file': 'CODING_STANDARDS.md', 'section': f'Usa `{root}/` aquí'}}]
+        plain = self.cli('render', '--language', 'es', report=report).stdout
+        self.assertIn('sub\\-dir', plain, 'without --local-root the escaped root stays, as before')
+        published = self.cli('render', '--language', 'es', '--local-root', root, report=report).stdout
+        escaped = re.sub(r'([\\`*_{}\[\]()#+.!|>-])', r'\\\\\1', root)
+        self.assertNotIn(root, published)
+        self.assertNotIn(escaped, published)
+        self.assertIn('§ ```Usa `` aquí```', published, 'the fence is computed after the root is gone')
+
+    def test_cited_heading_with_backtick_runs_renders_as_one_code_span(self):
+        report = self.report()
+        report['criteria']['standards'] = {'status': 'met', 'evidence': 'Aplicado.'}
+        report['findings'] = [{'id': 'S1', 'material': False, 'status': 'open', 'evidence': 'x',
+                               'standard': {'file': 'CODING_STANDARDS.md', 'section': 'Usa ``a`` y *b*'}}]
+        rendered = self.cli('render', '--language', 'es', report=report).stdout
+        self.assertIn('§ ```Usa ``a`` y *b*```', rendered)
+
+    def test_standards_axis_is_optional_validated_and_rendered_next_to_requirements(self):
+        report = self.report()
+        self.assertEqual(self.validate(report), {'valid': True, 'errors': []}, 'reports before 0.26.0 stay valid')
+        rule = {'file': 'services/api/CODING_STANDARDS.md', 'section': 'Errores'}
+        finding = {'id': 'S1', 'material': True, 'status': 'resolved', 'evidence': 'Error armado a mano.',
+                   'path': 'a.txt', 'line': 1, 'standard': rule}
+        report['findings'] = [finding]
+        self.assertEqual(self.validate(report, ok=False)['errors'], ['STANDARDS_CRITERION_REQUIRED'])
+        report['criteria']['standards'] = {'status': 'met', 'evidence': 'services/api/CODING_STANDARDS.md aplicado.'}
+        self.assertEqual(self.validate(report), {'valid': True, 'errors': []})
+        spanish = self.cli('render', '--language', 'es', report=report).stdout
+        rows = [line for line in spanish.splitlines() if line.startswith('| ') and '---' not in line][1:]
+        self.assertTrue(rows[0].startswith('| Requisitos acordados'))
+        self.assertTrue(rows[1].startswith('| Estándares del proyecto | Cumple'))
+        self.assertIn('  - Regla: `services/api/CODING_STANDARDS.md` § `Errores`', spanish)
+        self.assertIn('| Project standards | Met', self.cli('render', '--language', 'en', report=report).stdout)
+        # An open mandatory rule violation fails the standards criterion and the minimums.
+        finding['status'] = 'open'
+        report['criteria']['standards']['status'] = 'not_met'
+        report['minimums'], report['recommendation'] = 'not_met', 'changes_required'
+        self.assertEqual(self.validate(report), {'valid': True, 'errors': []})
+        # The axis cannot say met, or not applicable, next to an open mandatory rule violation.
+        for status in ('met', 'not_applicable', 'not_verified'):
+            report['criteria']['standards']['status'] = status
+            self.assertIn('STANDARDS_CONTRADICTION', self.validate(report, ok=False)['errors'])
+        finding['material'] = False
+        report['criteria']['standards']['status'] = 'met'
+        report['minimums'], report['recommendation'] = 'met', 'approval_recommended'
+        self.assertEqual(self.validate(report), {'valid': True, 'errors': []}, 'a Recomendada: does not block')
+        finding['material'] = True
+        report['criteria']['standards']['status'] = 'not_met'
+        report['minimums'], report['recommendation'] = 'not_met', 'changes_required'
+        # The standards criterion alone counts: not_met with no open finding still blocks approval.
+        finding['status'] = 'resolved'
+        report['minimums'], report['recommendation'] = 'met', 'approval_recommended'
+        self.assertIn('MINIMUMS_CONTRADICTION', self.validate(report, ok=False)['errors'])
+        report['criteria']['standards'] = {'status': 'not_applicable',
+                                           'evidence': 'No hay CODING_STANDARDS.md que rija las rutas cambiadas.'}
+        report['findings'] = []
+        report['minimums'], report['recommendation'] = 'met', 'approval_recommended'
+        self.assertEqual(self.validate(report), {'valid': True, 'errors': []})
+        for bad in ({'file': '/abs.md', 'section': 'X'}, {'file': 'a.md', 'section': 'X\nY'},
+                    {'file': 'a.md'}, 'a.md § X'):
+            with self.subTest(standard=bad):
+                report['findings'] = [{'id': 'S2', 'material': False, 'status': 'open', 'evidence': 'x',
+                                       'standard': bad}]
+                self.assertIn('FINDINGS_INVALID', self.validate(report, ok=False)['errors'])
+        report['findings'] = []
+        report['criteria']['style'] = {'status': 'met', 'evidence': 'x'}
+        self.assertIn('CRITERIA_INVALID', self.validate(report, ok=False)['errors'])
+
     def test_render_es_en_has_attribution_and_explicit_limits(self):
         report = self.report()
         spanish = self.cli('render', '--language', 'es', report=report).stdout
@@ -406,6 +506,7 @@ class ReviewChecksTests(unittest.TestCase):
         lite = json.loads(self.cli('template', '--language', 'es', '--depth', 'lite').stdout)
         self.assertEqual(lite['depth'], 'lite')
         self.assertTrue(self.validate(lite)['valid'])
+        self.assertEqual(lite['criteria']['standards']['status'], 'not_verified')
         self.assertEqual(before, self.snapshot())
 
     def test_depth_validation_and_lite_vs_deep_standardized_rendering(self):

@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -380,6 +381,151 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
 
     def finding(self, **extra):
         return {'id': 'F1', 'material': True, 'status': 'open', 'evidence': 'Falla.', **extra}
+
+    def test_standards_finding_cites_its_rule_inline_out_of_diff_and_in_orca_notes(self):
+        rule = {'file': 'services/api/CODING_STANDARDS.md', 'section': 'Errores'}
+        inline = self.finding(path='src/auth.py', line=13, standard=rule)
+        outside = self.finding(id='F2', path='src/billing.py', line=88, standard=rule)
+        result = self.payload([inline, outside])
+        comment = result['payload']['comments'][0]['body']
+        self.assertIn('**Regla:** `services/api/CODING_STANDARDS.md` § `Errores`', comment)
+        self.assertIn('Regla: `services/api/CODING_STANDARDS.md` § `Errores`', result['payload']['body'])
+        self.assertIn('Rule: `services/api/CODING_STANDARDS.md` § `Errores`', result['orca_notes'][0])
+        # A heading goes as inline code: no link, image, strikethrough or mention once GitHub renders it.
+        for section in ('[Tipos](#t) ![x](http://e/x.png)', '~~Obsoleto~~ @equipo', 'Usa `any` ``nunca``'):
+            hostile = self.finding(path='src/auth.py', line=13,
+                                   standard={'file': 'a/CODING_STANDARDS.md', 'section': section})
+            for body in (self.payload([hostile])['payload']['comments'][0]['body'],
+                         self.payload([dict(hostile, line=88, path='src/billing.py')])['payload']['body']):
+                rule = body.split('§ ', 1)[1].split('\n', 1)[0]
+                fence = rule[:len(rule) - len(rule.lstrip('`'))]
+                self.assertTrue(fence, rule)
+                self.assertIn(section, rule)
+                self.assertNotIn(fence, section, 'the fence is longer than any backtick run in the heading')
+        # The local root inside a cited heading is still redacted, because nothing escapes it first.
+        rooted = self.finding(path='src/auth.py', line=13,
+                              standard={'file': 'a/CODING_STANDARDS.md', 'section': 'Rutas en /tmp/work-space.v2/src'})
+        body = self.payload([rooted], local_root='/tmp/work-space.v2')['payload']['comments'][0]['body']
+        self.assertNotIn('/tmp/work-space.v2', body)
+        english = self.payload([inline], language='en')['payload']['comments'][0]['body']
+        self.assertIn('**Rule:** `services/api/CODING_STANDARDS.md`', english)
+        for bad in ({'file': '../fuera.md', 'section': 'X'}, {'file': 'a.md'}, 'a.md § X',
+                    {'file': 'a.md', 'section': ' '}, {'file': 'a.md', 'section': 'X', 'extra': 1}):
+            with self.subTest(standard=bad), self.assertRaises(self.plan.PlanError):
+                self.payload([self.finding(standard=bad)])
+
+    def test_cited_heading_keeps_its_spacing_for_local_root_redaction(self):
+        rooted = self.finding(path='src/auth.py', line=13,
+                              standard={'file': 'a/CODING_STANDARDS.md', 'section': 'Rutas en /tmp/mi  raíz/src'})
+        body = self.payload([rooted], local_root='/tmp/mi  raíz')['payload']['comments'][0]['body']
+        self.assertNotIn('/tmp/mi', body)
+
+    def test_both_transports_redact_the_local_root_before_any_formatting(self):
+        root = '/tmp/mi  raiz'
+        cited = self.finding(path='src/auth.py', line=13, evidence=f'Falla en {root}/src/auth.py.',
+                             standard={'file': 'a/CODING_STANDARDS.md', 'section': f'Rutas en {root}/src'})
+        result = self.payload([cited], local_root=root)
+        for text in (result['payload']['comments'][0]['body'], *result['orca_notes']):
+            self.assertNotIn('/tmp/mi', text)
+        self.assertEqual(result['local_path_hits'], [])
+
+    def test_local_path_hits_also_scan_orca_notes(self):
+        original = self.plan._format_inline_body
+        self.plan._format_inline_body = lambda finding, language='es': 'cuerpo sin rutas'
+        try:
+            result = self.payload([self.finding(path='src/auth.py', line=13, evidence='Ver /Users/ana/x.py')])
+        finally:
+            self.plan._format_inline_body = original
+        self.assertIn('/Users/ana/x.py', result['local_path_hits'])
+
+    def test_fence_is_computed_after_redacting_a_root_between_backticks(self):
+        section = 'Ver `/tmp/r/` y *nada*'  # removing the root joins two backticks into a run of two
+        result = self.payload([self.finding(path='src/auth.py', line=13,
+                                            standard={'file': 'a/CODING_STANDARDS.md', 'section': section})],
+                              local_root='/tmp/r')
+        rule = result['payload']['comments'][0]['body'].split('§ ', 1)[1].split('\n', 1)[0]
+        fence = rule[:len(rule) - len(rule.lstrip('`'))]
+        inner = rule[len(fence):len(rule) - len(fence)]
+        self.assertNotIn('/tmp/r', rule)
+        self.assertTrue(rule.endswith(fence))
+        self.assertNotIn(fence, inner, 'the fence is longer than any backtick run left after redaction')
+
+    def test_root_in_the_id_or_split_by_a_line_break_never_reaches_either_transport(self):
+        root = '/Volumes/Datos/mi repo'
+        finding = self.finding(id=f'F1 {root}/caso', path='src/auth.py', line=13,
+                               evidence='Falla en /Volumes/Datos/mi\nrepo/a.py al cerrar.')
+        result = self.payload([finding], local_root=root)
+        for text in (result['payload']['comments'][0]['body'], *result['orca_notes']):
+            self.assertNotIn('/Volumes/Datos', text)
+            self.assertNotIn('mi repo', text)
+
+    def test_root_escaped_by_the_markdown_render_is_still_redacted_in_the_summary(self):
+        root = '/Volumes/Datos/proyecto-uno'
+        summary = 'Ver /Volumes/Datos/proyecto\\-uno/a\\.txt y `/Volumes/Datos/proyecto-uno`.'
+        body = self.payload([], summary=summary, local_root=root)['payload']['body']
+        self.assertNotIn('proyecto', body)
+
+    def test_orca_note_cites_the_rule_as_inline_code(self):
+        result = self.payload([self.finding(path='src/auth.py', line=13,
+                                            standard={'file': 'a/CODING_STANDARDS.md', 'section': '*Obligatoria*'})])
+        self.assertIn('§ `*Obligatoria*`', result['orca_notes'][0])
+
+    def test_a_short_root_only_matches_where_a_path_starts(self):
+        summary = 'PR https://github.com/demo/app/pull/35, archivo src/app/file.py y ruta /app/x.py.'
+        finding = self.finding(path='src/auth.py', line=13, evidence='Lee src/app/file.py desde /app/data.')
+        result = self.payload([finding, dict(finding, id='F2', line=88, path='src/billing.py')],
+                              summary=summary, local_root='/app')
+        body = result['payload']['body']
+        self.assertIn('https://github.com/demo/app/pull/35', body)
+        self.assertIn('src/app/file.py', body)
+        self.assertNotIn('/app/x.py', body)
+        for text in (result['payload']['comments'][0]['body'], *result['orca_notes']):
+            self.assertIn('src/app/file.py', text)
+            self.assertNotIn('/app/data', text)
+
+    def test_root_between_underscores_and_other_volumes_are_caught(self):
+        root = '/Volumes/D/mi repo'
+        finding = self.finding(path='src/auth.py', line=13, evidence=f'Abrir _{root}_ hoy.')
+        result = self.payload([finding], summary=f'Ver _{root}_ hoy.', local_root=root)
+        for text in (result['payload']['body'], result['payload']['comments'][0]['body'], *result['orca_notes']):
+            self.assertNotIn('/Volumes/D', text)
+        self.assertNotIn('<repo>', self.payload([], summary='Ver /app_old/x.', local_root='/app')['payload']['body'])
+        other = self.payload([], summary='Copia en /Volumes/Otro/x.txt')['local_path_hits']
+        self.assertEqual(other, ['/Volumes/Otro/x.txt'])
+
+    def test_a_literal_tilde_root_is_expanded_before_matching(self):
+        home = os.path.expanduser('~')
+        summary = f'Ver {home}/proyecto/a.py'
+        body = self.payload([], summary=summary, local_root='~/proyecto')['payload']['body']
+        self.assertNotIn(home, body)
+
+    def test_a_lone_backtick_in_the_evidence_cannot_reopen_the_rule(self):
+        finding = self.finding(path='src/auth.py', line=13, evidence='Usa ` sin cerrar',
+                               standard={'file': 'a/CODING_STANDARDS.md', 'section': '*Obligatoria*'})
+        note = self.payload([finding])['orca_notes'][0]
+        self.assertLess(note.index('§ `*Obligatoria*`'), note.index('Usa `'))
+        outside = self.payload([dict(finding, line=88, path='src/billing.py')])['payload']['body']
+        self.assertLess(outside.index('§ `*Obligatoria*`'), outside.index('Usa `'))
+
+    def test_root_after_a_file_uri_or_a_glued_short_option_is_redacted(self):
+        root = '/Users/ana/proyecto-x'
+        texts = (f'Captura en file://{root}/out/index.html', f'Compila con cc -I{root}/inc -L{root}/lib')
+        for text in texts:
+            with self.subTest(text=text):
+                finding = self.finding(path='src/auth.py', line=13, evidence=text)
+                result = self.payload([finding, dict(finding, id='F2', line=88, path='src/billing.py')],
+                                      summary=text, local_root=root)
+                for published in (result['payload']['body'], result['payload']['comments'][0]['body'],
+                                  *result['orca_notes']):
+                    self.assertNotIn('proyecto-x', published)
+        # L4 still holds: a root that only ends another path or a URL is left alone.
+        body = self.payload([], summary='https://github.com/demo/app/pull/35 y src/app/file.py',
+                            local_root='/app')['payload']['body']
+        self.assertIn('https://github.com/demo/app/pull/35 y src/app/file.py', body)
+
+    def test_detector_sees_local_paths_inside_file_uris_and_short_options(self):
+        hits = self.payload([], summary='Ver file:///Users/ana/x.html y cc -I/Volumes/D/inc')['local_path_hits']
+        self.assertEqual(hits, ['/Users/ana/x.html', '/Volumes/D/inc'])
 
     def test_hunk_content_that_looks_like_a_header_stays_content(self):
         diff = (
