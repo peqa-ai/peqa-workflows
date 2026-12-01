@@ -146,9 +146,9 @@ class HookTests(unittest.TestCase):
                                '--pr-url', PR, *args], capture_output=True, text=True, check=True)
         return json.loads(proc.stdout)
 
-    def guard(self):
-        self.budget('init', '--prior-used', '2')
-        receipt = self.budget('reserve', '--head', self.head)
+    def guard(self, prior='2', *extra):
+        self.budget('init', '--prior-used', prior)
+        receipt = self.budget('reserve', '--head', self.head, *extra)
         file = self.repo.parent / 'reservations.json'
         file.write_text(json.dumps([{'repo': '.', 'identity': PR, 'head': self.head, 'token': receipt['token']}]))
         self.command('guard', '--session-id', 'session-a', '--tool-name', 'Agent', '--reservations', str(file))
@@ -181,6 +181,14 @@ class HookTests(unittest.TestCase):
         marker.write_text('gitdir: ' + str(alias) + '\n')
         self.command('artifact-dir', ok=False)
         self.assertFalse((actual / 'peqa').exists())
+
+    def test_guard_admits_an_extra_pass_beyond_the_guide_once(self):
+        receipt = self.guard('3', '--reason', 'Verify fixes after CR 3/3', '--requested-by', 'Fixture')
+        self.assertEqual((receipt['label'], receipt['extra']), ('CR 4/3+', True))
+        self.assertEqual(self.command('run', event=self.event('PreToolUse', tool_name='Agent')), {})
+        self.assertIsNotNone(self.budget('inspect')['passes'][3].get('dispatch_claimed_at'))
+        denied = self.command('run', event=self.event('PreToolUse', tool_name='Agent'))
+        self.assertEqual(denied['hookSpecificOutput']['permissionDecision'], 'deny')
 
     def test_finished_reservation_cannot_pass_guard(self):
         receipt = self.guard()

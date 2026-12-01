@@ -1,8 +1,8 @@
 # Presupuesto por PR
 
-Un CR es una ejecución independiente de revisión que inicia este flujo. El máximo es tres por PR, no tres por head, agente o hilo. Las revisiones humanas y los bots ajenos no son ejecuciones que este skill inicie. Un revisor a la vez evita amplificar el presupuesto mediante conversaciones paralelas.
+Un CR es una ejecución independiente de revisión que inicia este flujo. La guía recomendada es tres por PR, no tres por head, agente o hilo. Pasar de ahí es una decisión del padre o de la persona, registrada como pasada extra. Las revisiones humanas y los bots ajenos no son ejecuciones que este skill inicie. Un revisor a la vez evita amplificar el presupuesto mediante conversaciones paralelas.
 
-El padre es dueño del contador y de los informes. Los hijos no escriben el registro ni abren nuevas revisiones. El helper incluido reserva de forma atómica para evitar que dos padres locales admitan una cuarta pasada. Su estado vive bajo el `git-common-dir`, fuera de los archivos versionados del proyecto.
+El padre es dueño del contador y de los informes. Los hijos no escriben el registro ni abren nuevas revisiones. El helper incluido reserva de forma atómica: dos padres locales no obtienen el mismo número de pasada, y una cuarta solo entra como extra con motivo y solicitante. Su estado vive bajo el `git-common-dir`, fuera de los archivos versionados del proyecto.
 
 Para PRs de varios repositorios o submódulos, sigue [revisión del conjunto](../../../references/submodules.md#revisar-el-conjunto): cada PR conserva su historial y presupuesto. Una prueba ejecutada por el padre no es una nueva pasada independiente; un nuevo revisor sí lo es, aunque solo compruebe tests.
 
@@ -12,6 +12,7 @@ Usa la ruta absoluta del helper incluida en esta instalación:
 python3 "$REVIEW_BUDGET_SCRIPT" inspect --repo "$REVIEW_REPO" --pr-url "$REVIEW_PR_URL"
 python3 "$REVIEW_BUDGET_SCRIPT" init --repo "$REVIEW_REPO" --pr-url "$REVIEW_PR_URL" --prior-used 0
 python3 "$REVIEW_BUDGET_SCRIPT" reserve --repo "$REVIEW_REPO" --pr-url "$REVIEW_PR_URL" --head "$REVIEW_HEAD" --depth "$REVIEW_DEPTH" --model "$REVIEW_MODEL" --effort "$REVIEW_EFFORT"
+python3 "$REVIEW_BUDGET_SCRIPT" reserve --repo "$REVIEW_REPO" --pr-url "$REVIEW_PR_URL" --head "$REVIEW_HEAD" --depth "$REVIEW_DEPTH" --model "$REVIEW_MODEL" --effort "$REVIEW_EFFORT" --reason "$REVIEW_REASON" --requested-by "$REVIEW_REQUESTED_BY"  # pasada extra
 python3 "$REVIEW_BUDGET_SCRIPT" verify --repo "$REVIEW_REPO" --pr-url "$REVIEW_PR_URL" --head "$REVIEW_HEAD" --token "$REVIEW_TOKEN"
 python3 "$REVIEW_BUDGET_SCRIPT" claim --repo "$REVIEW_REPO" --pr-url "$REVIEW_PR_URL" --head "$REVIEW_HEAD" --token "$REVIEW_TOKEN"
 python3 "$REVIEW_BUDGET_SCRIPT" finish --repo "$REVIEW_REPO" --pr-url "$REVIEW_PR_URL" --token "$REVIEW_TOKEN" --status completed
@@ -19,7 +20,11 @@ python3 "$REVIEW_BUDGET_SCRIPT" finish --repo "$REVIEW_REPO" --pr-url "$REVIEW_P
 
 `REVIEW_BUDGET_SCRIPT` apunta a `scripts/review_budget.py` de este skill. `reserve` acepta `--depth` (`lite` o `deep`), `--model` y `--effort` para conservar la profundidad y la configuración solicitada de cada pasada en el registro; `verify`, `claim`, `inspect`, `attach` y `migrate` preservan esos metadatos. Los tres son opcionales: un `--model` o `--effort` vacío no registra nada, y las pasadas de registros anteriores siguen contando sin ellos. `REVIEW_PR_URL` es la URL web HTTPS completa, por ejemplo `https://github.com/equipo/proyecto/pull/42`. El helper acepta ese formato también en hosts GitHub Enterprise; normaliza host, propietario/repositorio, puerto HTTPS por defecto y slash final, y descarta query/fragment. Guarda la URL canónica y deriva una identidad con SHA-256. Hosts o repositorios distintos mantienen contadores distintos. Otros formatos de proveedor requieren un adaptador antes de usar este controlador; no los reduzcas a un número.
 
-La inicialización requiere un conteo anterior verificado. Usa cero únicamente si sabes que todavía no se inició ninguna revisión de ese cambio. Los estados `failed` y `cancelled` conservan el consumo de la reserva.
+## Pasadas extra
+
+A partir de la cuarta, `reserve` exige `--reason` (qué arreglos o hallazgos comprueba) y `--requested-by` (la persona que la pidió, o el padre si la decidió él). Sin ambos devuelve `EXTRA_PASS_REASON_REQUIRED` y no consume nada. Con ambos admite la pasada, guarda `extra`, `reason` y `requested_by` en el registro y devuelve `label` (`CR 4/3+`), `extra: true` y la advertencia `BEYOND_RECOMMENDED_PASSES`, también impresa en stderr. Dentro de la guía, `label` es `CR n/3` y los dos campos son opcionales. `verify` y `claim` aceptan la pasada extra y repiten `extra` y `label`; `inspect` informa `extra_used`. Lleva la advertencia y el motivo al consolidado.
+
+La inicialización requiere un conteo anterior verificado; puede superar tres si el historial lo prueba. Usa cero únicamente si sabes que todavía no se inició ninguna revisión de ese cambio. Los estados `failed` y `cancelled` conservan el consumo de la reserva.
 
 Antes de enviar al revisor, `verify` comprueba el recibo sin escribir; `claim` admite un único despacho de ese token de forma atómica. Ninguno reserva otra pasada. Un token ya admitido no se puede reutilizar en otra sesión o worktree. Si usas el guard de [hooks opcionales](../../../references/checks-and-hooks.md#presupuesto-antes-de-despachar), él realiza `claim`; la ruta directa, preferida en Codex, lo ejecuta antes de llamar a la herramienta. No realices ambas admisiones. Un fallo no devuelve la reserva y `finish` conserva su consumo.
 
@@ -41,4 +46,4 @@ python3 "$REVIEW_BUDGET_SCRIPT" migrate --repo "$REVIEW_REPO" --pr-url "$REVIEW_
 
 La migración conserva todas las reservas, une un destino existente sin duplicar tokens y redirige la identidad antigua de forma atómica. Repetir la misma asociación es idempotente; asociarla a otro PR falla. Si el registro mezcló varios PRs o no puede identificarse, el historial queda desconocido: reconstruye los consumos con evidencia antes de continuar. No borres ni reinicies el contador para sortear ese bloqueo.
 
-Los worktrees del mismo repositorio comparten el contador. Un clon independiente u otra computadora no comparte automáticamente ese directorio. En un handoff transmite e importa el conteo y los recibos antes de revisar; si no puedes reconstruir el historial, informa presupuesto desconocido y no inicies otro CR. No uses comentarios en GitHub para transportar el registro.
+Los worktrees del mismo repositorio comparten el contador. Un clon independiente u otra computadora no comparte automáticamente ese directorio. En un handoff transmite e importa el conteo y los recibos antes de revisar; si no puedes reconstruir el historial, informa presupuesto desconocido y reconstrúyelo antes de iniciar otro CR. No uses comentarios en GitHub para transportar el registro.

@@ -668,6 +668,15 @@ class ReviewChecksTests(unittest.TestCase):
         self.assertIn('**Budget:** change\\-fixture: CR 1/3', rendered)
         self.assertIn('(HEAD `' + local['scope']['repositories'][0]['head'] + '`)', rendered)
 
+    def test_extra_pass_beyond_the_guide_can_back_a_suggested_approval(self):
+        report = self.report()
+        report['trace']['cr'] = ['change-fixture: CR 4/3+ (extra, solicitada por Fixture: verificar R2)']
+        report['reason'] = 'La pasada extra CR 4/3+ verificó los arreglos de CR 3/3; supera la guía de tres.'
+        self.assertEqual(self.validate(report), {'valid': True, 'errors': []})
+        rendered = self.cli('render', '--language', 'es', report=report).stdout
+        self.assertIn('# Review consolidado: Aprobación sugerida', rendered)
+        self.assertIn('**Presupuesto:** change\\-fixture: CR 4/3\\+', rendered)
+
 
 if __name__ == '__main__':
     unittest.main()

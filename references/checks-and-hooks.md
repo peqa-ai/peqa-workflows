@@ -55,7 +55,7 @@ python3 "$PEQA_PLUGIN/skills/revisa/scripts/review_budget.py" claim \
   --repo "$PEQA_REPO" --pr-url "$PEQA_PR_URL" --head "$PEQA_HEAD" --token "$PEQA_TOKEN"
 ```
 
-Para un cambio sin PR usa `--id change-nombre`. `verify` es de solo lectura: exige reserva pendiente del mismo head y sin despacho admitido, respeta el máximo de tres y no crea registros ni consume otra pasada. `claim` admite atómicamente un único despacho por token, compartido entre sesiones y worktrees, sin incrementar el contador. Si falla cualquiera, no despaches al revisor. Conserva el consumo de una reserva ya hecha aunque falle el envío; una admisión fallida o parcial no se reinicia. Ningún comando inicia revisores ni sustituye `finish`.
+Para un cambio sin PR usa `--id change-nombre`. `verify` es de solo lectura: exige reserva pendiente del mismo head y sin despacho admitido, acepta una pasada extra ya reservada con motivo y no crea registros ni consume otra pasada. `claim` admite atómicamente un único despacho por token, compartido entre sesiones y worktrees, sin incrementar el contador. Si falla cualquiera, no despaches al revisor. Conserva el consumo de una reserva ya hecha aunque falle el envío; una admisión fallida o parcial no se reinicia. Ningún comando inicia revisores ni sustituye `finish`.
 
 En la ruta directa, incluyendo Codex, llama `claim` antes de enviar. Si usas el guard de hooks de Claude, deja que ese guard haga `claim` al interceptar: no hagas ambas admisiones. En un encargo multirrepositorio, verifica todas las reservas antes de admitirlas; si una admisión falla tras otras exitosas, marca el intento fallido y conserva los consumos.
 

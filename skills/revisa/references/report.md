@@ -14,7 +14,7 @@ La evaluación global es `no cumple` si hay un incumplimiento material demostrad
 | --- | --- | --- |
 | Aprobación sugerida | Approval recommended | Mínimos cumplidos, sin hallazgos materiales abiertos ni cobertura material pendiente. Equivale a listo dentro del alcance comprobado. |
 | Cambios requeridos | Changes required | Incumplimiento material demostrado. Incluye también las comprobaciones pendientes, si las hay. |
-| Revisión incompleta | Review incomplete | Falta evidencia, acceso o una revisión independiente necesaria para decidir; no se ha demostrado un incumplimiento que ya exija cambios. |
+| Revisión incompleta | Review incomplete | Falta evidencia, acceso o una revisión independiente necesaria para decidir; no se ha demostrado un incumplimiento que ya exija cambios. Llegar a tres pasadas no basta: si una pasada extra comprobó los arreglos, decide con su resultado. |
 
 Aplica los criterios de [pruebas e impacto](validation.md). Los tests fallidos o las carencias materiales impiden sugerir aprobación. El encabezado expresa una recomendación de IA; no afirma una aprobación humana ni registra un evento `APPROVE` en GitHub.
 
@@ -32,7 +32,7 @@ Usa el idioma de la conversación o del informe solicitado. Adapta Markdown a te
 **Profundidad:** `{lite | deep}`
 **Alcance:** {URL del PR o repositorio} (`{base}..{head}`)
 **Modelo y esfuerzo:** solicitado {modelo/esfuerzo}; efectivo {modelo/esfuerzo o desconocido}
-**Presupuesto:** `CR n/3`
+**Presupuesto:** `CR n/3` (o `CR n/3+`, pasada extra: supera la guía de tres; motivo y solicitante)
 **Motivo:** {razón principal y bloqueo o límite relevante}
 
 | Criterio | Evaluación | Evidencia o pendiente |
@@ -67,7 +67,7 @@ Usa el idioma de la conversación o del informe solicitado. Adapta Markdown a te
 {En `deep`: matriz OWASP Top 10 y NIST SSDF con ediciones verificadas, controles y límites. En `lite`: nota de omisión de auditoría completa o detalle del defecto obvio encontrado.}
 
 ## Trazabilidad
-{Profundidad, modelo de sesión si fue expuesto, modelo y esfuerzo solicitados y efectivos, ruta, fallback si lo hubo, fuentes de evidencia y `CR n/3` por PR.}
+{Profundidad, modelo de sesión si fue expuesto, modelo y esfuerzo solicitados y efectivos, ruta, fallback si lo hubo, fuentes de evidencia y `CR n/3` por PR; cada pasada extra con `CR n/3+`, motivo y solicitante.}
 ```
 
 Resuelve la persona solicitante desde su indicación explícita o una identidad de sesión verificada. No la deduzcas del autor del PR, del último commit, de `git user.name` o de la cuenta CLI autenticada. Si no está identificada, usa `Generado por IA. Persona solicitante no identificada.` y continúa. La atribución identifica quién pidió el informe, no quién lo aprobó. En inglés usa `Consolidated review` y `AI-generated on behalf of …`, con el mismo criterio de identidad.
