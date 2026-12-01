@@ -15,8 +15,9 @@ optional standards criterion (the coding-standards axis; reports written
 before it existed omit it). findings contains {id, material: bool, status,
 evidence} plus optional structured keys (severity, path, line, conditions,
 impact, minimal_fix, visible_flow, adjudication, security_exploitable: bool,
-standard: {file: relative path, section}); line needs path, and a finding
-with standard needs the standards criterion. tests contains
+standard: {file: relative path, section}); line needs path, a finding
+with standard needs the standards criterion, and an open material one makes
+that criterion not_met. tests contains
 {command, cwd: relative path, status, evidence}. security has string lists
 standards/controls/limitations. trace has models: string list, route: string,
 cr: string list, plus optional metadata keys (pr_url, base, head,
@@ -605,6 +606,13 @@ def validate_report(report, repo):
                 error('STANDARDS_CRITERION_REQUIRED')
             else:
                 identifiers.add(item['id'])
+        # An open mandatory rule violation and a standards axis that says met or not applicable cannot both hold.
+        standards_status = criteria.get('standards', {}).get('status') if type(criteria) is dict and type(
+            criteria.get('standards')) is dict else None
+        if standards_status in ('met', 'not_applicable') and any(
+                type(item) is dict and item.get('standard') and item.get('material') is True and
+                item.get('status') == 'open' for item in findings):
+            error('STANDARDS_CONTRADICTION')
     tests = report['tests']
     if type(tests) is not list or not tests or len(tests) > 1000:
         error('TESTS_INVALID')

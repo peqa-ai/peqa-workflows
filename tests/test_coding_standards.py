@@ -94,6 +94,7 @@ class ResolveTests(Fixture):
         repo = self.repo('solo', {'src/app.py': 'x = 1\n'})
         output = self.resolve(repo, 'src/app.py')
         self.assertFalse(output['found'])
+        self.assertEqual(output['state'], 'none')
         self.assertEqual(output['files'], [])
         self.assertEqual(output['paths'], [{'path': 'src/app.py', 'repository': '.', 'standards': [],
                                             'unknown': 'NO_STANDARDS'}])
@@ -190,6 +191,74 @@ class ResolveTests(Fixture):
         self.assertEqual(code, 0)
         self.assertEqual([item['path'] for item in output['paths']], ['src/a.py'])
         self.assertEqual(output['problems'], [{'code': 'PATH_INVALID'}])
+
+    def test_symlinked_intermediate_directory_is_not_followed(self):
+        outside = self.root / 'outside'
+        (outside / 'pkg').mkdir(parents=True)
+        (outside / 'pkg' / 'CODING_STANDARDS.md').write_text('# Ajeno\n## Secreto\n', encoding='utf-8')
+        repo = self.repo('solo', {'CODING_STANDARDS.md': '# R\n', 'AGENTS.md': 'CODING_STANDARDS.md'})
+        os.symlink(outside, repo / 'linked')
+        output = self.resolve(repo, 'linked/pkg/a.py')
+        entry = self.by_path(output)['linked/pkg/a.py']
+        self.assertEqual(entry['standards'], ['CODING_STANDARDS.md'])
+        self.assertEqual(entry['unknown'], 'STANDARDS_FILE_UNSAFE')
+        self.assertEqual(output['state'], 'unknown')
+        self.assertNotIn('Secreto', json.dumps(output))
+
+    def test_symlinked_submodule_path_is_never_mapped(self):
+        outside = self.repo('outside', {'CODING_STANDARDS.md': '# Ajeno\n'})
+        parent = self.repo('parent', {'.gitmodules': '[submodule "x"]\n\tpath = x\n\turl = ../outside\n'})
+        os.symlink(outside, parent / 'x')
+        output = self.resolve(parent, 'x/a.py')
+        self.assertIn({'code': 'SUBMODULE_UNSAFE', 'submodule': 'x'}, output['problems'])
+        self.assertEqual(output['files'], [])
+        self.assertEqual(output['state'], 'unknown')
+
+    def test_state_is_unknown_not_none_when_the_only_child_is_absent(self):
+        api = self.repo('api', {'CODING_STANDARDS.md': CHILD_RULES, 'src/app.py': 'x\n'})
+        parent = self.repo('parent', {})
+        self.git(parent, 'submodule', 'add', '-q', str(api), 'api')
+        self.git(parent, 'commit', '-qm', 'child')
+        self.git(parent, 'submodule', 'deinit', '-q', '-f', 'api')
+        output = self.resolve(parent, 'api/src/app.py')
+        self.assertFalse(output['found'])
+        self.assertEqual(output['state'], 'unknown')
+        self.assertEqual(self.resolve(self.repo('none', {}), 'a.py')['state'], 'none')
+        self.assertEqual(self.resolve(parent / '..' / 'api', 'src/app.py')['state'], 'applies')
+
+    def test_nul_separated_paths_keep_accents_that_git_would_quote(self):
+        repo = self.repo('solo', {'AGENTS.md': 'CODING_STANDARDS.md', 'móvil/CODING_STANDARDS.md': '# Móvil\n',
+                                  'móvil/pago.py': 'x\n'})
+        quoted = subprocess.run(['git', '-C', str(repo), 'ls-files', 'móvil/pago.py'], capture_output=True,
+                                text=True, env=GIT_ENV).stdout.strip()
+        self.assertTrue(quoted.startswith('"'), 'Git quotes the accented path by default')
+        code, output = self.run_helper(repo, '--paths-from', '-', '--null', stdin='móvil/pago.py\0')
+        self.assertEqual(code, 0)
+        self.assertEqual(output['paths'][0]['standards'], ['móvil/CODING_STANDARDS.md'])
+
+    def test_most_specific_file_comes_last_whoever_declares_it(self):
+        repo = self.repo('mono', {
+            'CODING_STANDARDS.md': '# Común\n| `packages/` | `docs/packages.md` | x | Paquetes |\n',
+            'AGENTS.md': 'CODING_STANDARDS.md', 'docs/packages.md': '# Paquetes\n',
+            'packages/ui/CODING_STANDARDS.md': '# UI\n', 'packages/ui/a.ts': '\n'})
+        output = self.resolve(repo, 'packages/ui/a.ts')
+        self.assertEqual(self.by_path(output)['packages/ui/a.ts']['standards'],
+                         ['CODING_STANDARDS.md', 'docs/packages.md', 'packages/ui/CODING_STANDARDS.md'])
+
+    def test_intermediate_repository_must_route_its_own_children(self):
+        lib = self.repo('lib', {'CODING_STANDARDS.md': '# Lib\n', 'AGENTS.md': 'CODING_STANDARDS.md'})
+        api = self.repo('api', {'CODING_STANDARDS.md': '# API\n', 'AGENTS.md': 'CODING_STANDARDS.md'})
+        self.git(api, 'submodule', 'add', '-q', str(lib), 'lib')
+        self.git(api, 'commit', '-qm', 'lib')
+        parent = self.repo('parent', {'AGENTS.md': 'CODING_STANDARDS.md', 'CODING_STANDARDS.md':
+                                      '# P\n| `services/` | `services/api/CODING_STANDARDS.md` | x | y |\n'})
+        self.git(parent, 'submodule', 'add', '-q', str(api), 'services/api')
+        self.git(parent, 'submodule', 'update', '-q', '--init', '--recursive')
+        output = self.resolve(parent)
+        self.assertIn({'code': 'ROUTING_TABLE_MISSING', 'file': 'services/api/CODING_STANDARDS.md'},
+                      output['problems'])
+        self.assertIn({'code': 'SUBMODULE_NOT_ROUTED', 'file': 'CODING_STANDARDS.md', 'submodule': 'services/api'},
+                      output['problems'], 'a shared prefix is not a row for the child')
 
     def test_outside_a_repository_is_a_fixed_error(self):
         plain = self.root / 'plain'

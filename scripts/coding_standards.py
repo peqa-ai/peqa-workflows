@@ -4,7 +4,8 @@
 `resolve --repo ROOT` maps the chosen root: its own standards file, the
 standards of every submodule listed in `.gitmodules` (recursively, for the
 initialized ones) and the routing table of each standards file. With paths
-(`--path P`, repeatable, or `--paths-from FILE|-`, one per line) it also says
+(`--path P`, repeatable, or `--paths-from FILE|-`, one per line, or NUL-separated
+with `--null` as `git diff --name-only -z` writes it) it also says
 which files govern each path: every CODING_STANDARDS.md in the path's
 directories from the root down, plus the files a routing table sends that
 path to, general first.
@@ -14,7 +15,9 @@ backticked path prefix and whose second cell holds a backticked `.md` path,
 relative to the file that holds the table. Headings become citable sections
 with their GitHub anchors.
 
-Output is JSON with paths, headings and fixed problem codes, never file
+`state` sums it up: `applies`, `none`, or `unknown` when a standard may exist
+that this map could not read (an absent submodule, a symlinked path, a parent
+seen only from a child). Output is JSON with paths, headings and fixed problem codes, never file
 bodies. Nothing is written, no hook or filter runs, no remote is reached and
 submodules are never initialized: an absent one is reported, not guessed.
 Python 3.10+, Git, macOS/Linux.
@@ -76,30 +79,85 @@ def _join(*parts):
     return '/'.join(part for part in parts if part)
 
 
-def _read(root, relative):
-    """Return text of a regular, non-symlinked file, '' if absent, None if unsafe."""
-    full = os.path.join(root, relative)
+class _Unsafe(Exception):
+    """A component of the path is a symlink or a special file."""
+
+
+def _parent_fd(root, relative):
+    """Directory descriptor that holds the last component, reached from root one
+    component at a time without following symlinks. None if a directory is absent."""
+    parts = relative.split('/') if relative else []
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        info = os.lstat(full)
+        for part in parts[:-1]:
+            try:
+                info = os.stat(part, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                os.close(fd)
+                return None
+            if stat.S_ISLNK(info.st_mode):
+                raise _Unsafe()
+            if not stat.S_ISDIR(info.st_mode):
+                os.close(fd)
+                return None
+            try:
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except OSError as exc:  # replaced by a symlink between the stat and the open
+                raise _Unsafe() from exc
+            os.close(fd)
+            fd = child
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _kind(root, relative):
+    """'file', 'dir', 'other' or None for absent; raises _Unsafe for a symlink anywhere in the path."""
+    if not relative:
+        return 'dir'
+    fd = _parent_fd(root, relative)
+    if fd is None:
+        return None
+    try:
+        info = os.stat(relative.rsplit('/', 1)[-1], dir_fd=fd, follow_symlinks=False)
     except FileNotFoundError:
-        return ''
-    except OSError:
         return None
-    if not stat.S_ISREG(info.st_mode):
-        return None
+    finally:
+        os.close(fd)
+    if stat.S_ISLNK(info.st_mode):
+        raise _Unsafe()
+    return 'file' if stat.S_ISREG(info.st_mode) else 'dir' if stat.S_ISDIR(info.st_mode) else 'other'
+
+
+def _read(root, relative):
+    """Text of a regular file reached without symlinks, '' if absent, None if unsafe."""
     try:
-        fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        kind = _kind(root, relative)
+        if kind is None:
+            return ''
+        if kind != 'file':
+            return None
+        parent = _parent_fd(root, relative)
+        if parent is None:
+            return ''
+        try:
+            fd = os.open(relative.rsplit('/', 1)[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        finally:
+            os.close(parent)
         with os.fdopen(fd, 'rb') as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return None
             raw = stream.read(MAX_FILE_BYTES)
-    except OSError:
+    except (_Unsafe, OSError):
         return None
     return raw.decode('utf-8', 'replace')
 
 
 def _exists(root, relative):
     try:
-        return stat.S_ISREG(os.lstat(os.path.join(root, relative)).st_mode)
-    except OSError:
+        return _kind(root, relative) == 'file'
+    except (_Unsafe, OSError):
         return False
 
 
@@ -152,6 +210,7 @@ class Mapper:
         self.root = root
         self.repositories = []  # {'path', 'initialized', 'parent'}
         self.files = {}  # relative file -> record
+        self.unsafe = set()  # standards files that could not be read safely
         self.problems = []
         self.truncated = []
 
@@ -166,9 +225,15 @@ class Mapper:
                 self.truncated.append('REPOSITORIES')
             return
         here = os.path.join(self.root, relative) if relative else self.root
-        initialized = relative == '' or os.path.lexists(os.path.join(here, '.git'))
+        try:
+            # A submodule reached through a symlink is never read: Git would follow it out of the root.
+            initialized = relative == '' or (_kind(self.root, relative) == 'dir' and
+                                             _kind(self.root, _join(relative, '.git')) in ('file', 'dir'))
+        except (_Unsafe, OSError):
+            self.problem('SUBMODULE_UNSAFE', submodule=relative)
+            initialized = False
         self.repositories.append({'path': relative or '.', 'parent': parent, 'initialized': initialized})
-        if not initialized or not _exists(here, '.gitmodules'):
+        if not initialized or not _exists(self.root, _join(relative, '.gitmodules')):
             return
         code, out = _git(here, ['config', '--file', '.gitmodules', '--null', '--get-regexp', r'^submodule\..*\.path$'])
         if code not in (0, 1):
@@ -193,6 +258,7 @@ class Mapper:
         text = _read(self.root, relative)
         if text is None:
             self.problem('STANDARDS_FILE_UNSAFE', file=relative)
+            self.unsafe.add(relative)
             self.files[relative] = None
             return None
         if text == '':
@@ -228,33 +294,51 @@ class Mapper:
         return None
 
     def governing(self, relative, is_dir):
-        """Standards files for one path, general first, and why some may be unknown."""
+        """Standards files for one path, general first, and why some may be unknown.
+
+        Order is by the depth of what each file governs: a folder's own file or a
+        routing prefix. The most specific file comes last, whatever declared it.
+        """
         parts = relative.split('/') if relative else []
         directories = [''] + ['/'.join(parts[:i]) for i in range(1, len(parts))]
         if is_dir and relative:
             directories.append(relative)
-        found, unknown = [], None
+        ranked, unknown, submodule = [], None, None
+
+        def depth(path):
+            return len(path.split('/')) if path else 0
+
         for directory in directories:
             absent = self.absent_submodule(directory) if directory else None
             if absent:
-                unknown = absent
+                unknown, submodule = 'SUBMODULE_NOT_INITIALIZED', absent
                 break
-            record = self.load(_join(directory, NAME))
+            file = _join(directory, NAME)
+            record = self.load(file)
             if record:
-                found.append(record['file'])
-        for file in list(found):
+                ranked.append((depth(directory), len(ranked), file))
+            elif file in self.unsafe:
+                unknown = unknown or 'STANDARDS_FILE_UNSAFE'
+        for _, _, file in list(ranked):
             for route in self.files[file]['routing']:
                 prefix = route['path']
                 if relative == prefix or relative.startswith(prefix + '/'):
                     target = route['standard']
                     if self.absent_submodule(target):
-                        unknown = unknown or self.absent_submodule(target)
+                        if not unknown:
+                            unknown, submodule = 'SUBMODULE_NOT_INITIALIZED', self.absent_submodule(target)
                     elif self.load(target):
-                        if target not in found:
-                            found.append(target)
+                        ranked.append((depth(prefix), len(ranked), target))
+                    elif target in self.unsafe:
+                        unknown = unknown or 'STANDARDS_FILE_UNSAFE'
                     else:
                         self.problem('ROUTE_TARGET_MISSING', file=file, target=target)
-        return found, unknown
+        found = []
+        for _, _, file in sorted(ranked):
+            if file in found:
+                found.remove(file)  # keep the most specific position
+            found.append(file)
+        return found, unknown, submodule
 
 
 def resolve(root, paths=None):
@@ -273,7 +357,8 @@ def resolve(root, paths=None):
             continue
         repo = '' if item['path'] == '.' else item['path']
         record = mapper.load(_join(repo, NAME))
-        if record is None and item['path'] != '.' and mapper.files.get(NAME):
+        if record is None and item['path'] != '.' and mapper.files.get(_join(
+                '' if item['parent'] in (None, '.') else item['parent'], NAME)):
             mapper.problem('REPOSITORY_WITHOUT_STANDARDS', repository=item['path'])
         if record:
             agent_text = ''.join(_read(root, _join(repo, name)) or '' for name in AGENT_FILES)
@@ -288,15 +373,16 @@ def resolve(root, paths=None):
                                submodule=mapper.absent_submodule(route['standard']))
             elif not mapper.load(route['standard']):
                 mapper.problem('ROUTE_TARGET_MISSING', file=file, target=route['standard'])
-        # A file that routes anything must route every direct submodule of its repository.
-        if routed:
-            for item in mapper.repositories:
-                if item['parent'] == record['repository'] and not any(
-                        item['path'] == prefix or item['path'].startswith(prefix + '/') for prefix in routed):
-                    mapper.problem('SUBMODULE_NOT_ROUTED', file=file, submodule=item['path'])
-    root_record = mapper.files.get(NAME)
-    if root_record and not root_record['routing'] and any(item['parent'] == '.' for item in mapper.repositories):
-        mapper.problem('ROUTING_TABLE_MISSING', file=NAME)
+        # A repository's own file routes each of its direct submodules by an exact row.
+        if file != _join('' if record['repository'] == '.' else record['repository'], NAME):
+            continue
+        children = [item['path'] for item in mapper.repositories if item['parent'] == record['repository']]
+        if children and not record['routing']:
+            mapper.problem('ROUTING_TABLE_MISSING', file=file)
+            continue
+        for child in children:
+            if child not in routed:
+                mapper.problem('SUBMODULE_NOT_ROUTED', file=file, submodule=child)
     # A submodule opened on its own: the parent's common rules exist but this map cannot see them.
     code, superproject = _git(root, ['rev-parse', '--show-superproject-working-tree'])
     if code == 0 and superproject.strip() and _exists(superproject.strip(), NAME):
@@ -314,15 +400,19 @@ def resolve(root, paths=None):
             if relative is None:
                 mapper.problem('PATH_INVALID')
                 continue
-            is_dir = os.path.isdir(os.path.join(root, relative)) or relative in mapper.submodule_state()
-            found, unknown = mapper.governing(relative, is_dir)
+            try:
+                is_dir = _kind(root, relative) == 'dir' or relative in mapper.submodule_state()
+            except (_Unsafe, OSError):
+                is_dir = False
+            found, unknown, submodule = mapper.governing(relative, is_dir)
             for file in found:
                 if relative not in mapper.files[file]['applies_to']:
                     mapper.files[file]['applies_to'].append(relative)
             entry = {'path': relative, 'repository': mapper.repository_of(relative), 'standards': found}
             if unknown:
-                entry['unknown'] = 'SUBMODULE_NOT_INITIALIZED'
-                entry['submodule'] = unknown
+                entry['unknown'] = unknown
+                if submodule:
+                    entry['submodule'] = submodule
             elif not found:
                 entry['unknown'] = 'NO_STANDARDS'
             elif not any(mapper.files[file]['repository'] == entry['repository'] for file in found) \
@@ -330,7 +420,17 @@ def resolve(root, paths=None):
                 entry['note'] = 'REPOSITORY_WITHOUT_STANDARDS'
             result_paths.append(entry)
     files = [record for record in mapper.files.values() if record]
-    output = {'found': bool(files), 'files': files,
+    # One verdict for the caller: unknown wins, because rules may exist that this map could not read.
+    codes = {item['code'] for item in mapper.problems}
+    if paths is not None:
+        unknown = any(entry.get('unknown') not in (None, 'NO_STANDARDS') for entry in result_paths)
+        applies = any(entry['standards'] for entry in result_paths)
+    else:
+        unknown = bool(codes & {'SUBMODULE_NOT_INITIALIZED', 'SUBMODULE_UNSAFE', 'STANDARDS_FILE_UNSAFE'})
+        applies = bool(files)
+    unknown = unknown or 'PARENT_STANDARDS_NOT_READ' in codes
+    output = {'state': 'unknown' if unknown else 'applies' if applies else 'none',
+              'found': bool(files), 'files': files,
               'repositories': mapper.repositories, 'problems': mapper.problems,
               'truncated': mapper.truncated, 'limits': LIMITS}
     if paths is not None:
@@ -350,14 +450,17 @@ def main(argv=None):
         parser.add_argument('--repo', required=True)
         parser.add_argument('--path', action='append')
         parser.add_argument('--paths-from')
+        parser.add_argument('--null', action='store_true', help='--paths-from is NUL-separated, as git diff -z writes it')
         args = parser.parse_args(argv)
         paths = None
         if args.path or args.paths_from:
             paths = list(args.path or [])
             if args.paths_from:
-                stream = sys.stdin if args.paths_from == '-' else open(args.paths_from, encoding='utf-8')
+                stream = sys.stdin.buffer if args.paths_from == '-' else open(args.paths_from, 'rb')
                 with stream:
-                    paths.extend(line.rstrip('\n') for line in stream.read(4 * 1024 * 1024).splitlines() if line.strip())
+                    raw = stream.read(4 * 1024 * 1024).decode('utf-8', 'surrogateescape')
+                items = raw.split('\0') if args.null else raw.splitlines()
+                paths.extend(item for item in items if item.strip())
         print(json.dumps(resolve(args.repo, paths), ensure_ascii=False, sort_keys=True))
         return 0
     except CheckError as exc:

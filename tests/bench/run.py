@@ -190,6 +190,10 @@ def prepare(run_dir, scenario):
     overlays = scenario.get("overlay") or []
     for overlay in [overlays] if isinstance(overlays, str) else overlays:
         shutil.copytree(scenario["folder"] / overlay, work, dirs_exist_ok=True)
+    # A file that would act on this repository if stored under its real name, such as a
+    # CODING_STANDARDS.md, is kept with a `.fixture` suffix and gets its name only in the sample checkout.
+    for fixture in sorted(work.rglob("*.fixture")):
+        fixture.rename(fixture.with_suffix(""))
     if scenario.get("filler"):
         write_filler(work, scenario["filler"])
     for index, name in enumerate(scenario.get("secrets", [])):

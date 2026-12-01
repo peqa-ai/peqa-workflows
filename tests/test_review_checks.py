@@ -344,6 +344,17 @@ class ReviewChecksTests(unittest.TestCase):
         report['criteria']['standards']['status'] = 'not_met'
         report['minimums'], report['recommendation'] = 'not_met', 'changes_required'
         self.assertEqual(self.validate(report), {'valid': True, 'errors': []})
+        # The axis cannot say met, or not applicable, next to an open mandatory rule violation.
+        for status in ('met', 'not_applicable'):
+            report['criteria']['standards']['status'] = status
+            self.assertIn('STANDARDS_CONTRADICTION', self.validate(report, ok=False)['errors'])
+        finding['material'] = False
+        report['criteria']['standards']['status'] = 'met'
+        report['minimums'], report['recommendation'] = 'met', 'approval_recommended'
+        self.assertEqual(self.validate(report), {'valid': True, 'errors': []}, 'a Recomendada: does not block')
+        finding['material'] = True
+        report['criteria']['standards']['status'] = 'not_met'
+        report['minimums'], report['recommendation'] = 'not_met', 'changes_required'
         # The standards criterion alone counts: not_met with no open finding still blocks approval.
         finding['status'] = 'resolved'
         report['minimums'], report['recommendation'] = 'met', 'approval_recommended'

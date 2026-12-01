@@ -390,6 +390,11 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
         self.assertIn('**Regla:** `services/api/CODING_STANDARDS.md` § Errores', comment)
         self.assertIn('Regla: `services/api/CODING_STANDARDS.md` § Errores', result['payload']['body'])
         self.assertIn('Rule: services/api/CODING_STANDARDS.md § Errores', result['orca_notes'][0])
+        hostile = self.finding(path='src/auth.py', line=13,
+                               standard={'file': 'a/CODING_STANDARDS.md', 'section': '[Tipos](#t) ![x](http://e/x.png)'})
+        body = self.payload([hostile])['payload']['comments'][0]['body']
+        self.assertNotIn('](', body.replace('\\](', ''), 'a heading cannot become a link or an image')
+        self.assertIn('\\[Tipos\\]', body)
         english = self.payload([inline], language='en')['payload']['comments'][0]['body']
         self.assertIn('**Rule:** `services/api/CODING_STANDARDS.md`', english)
         for bad in ({'file': '../fuera.md', 'section': 'X'}, {'file': 'a.md'}, 'a.md § X',

@@ -116,6 +116,8 @@ En `idea`, las preguntas hechas con `AskUserQuestion` cuentan como dichas: `ques
 
 Un escenario es una carpeta en `scenarios/` con `scenario.json` (prompt, rama, secretos y estado de GitHub), una plantilla de proyecto y `acceptance.py`. `template` y `acceptance` reutilizan los de otro escenario, y `overlay` acepta una carpeta o una lista.
 
+Un archivo que actuaría sobre este repositorio con su nombre real, como un `CODING_STANDARDS.md` o un `CLAUDE.md`, se guarda con el sufijo `.fixture` y recibe su nombre al preparar el proyecto de la sesión.
+
 `filler` hace crecer el proyecto al prepararlo: `{"seed", "packages", "modules", "decisions", "memory_notes"}` genera paquetes en `servicios/` con módulos, pruebas y documentos, decisiones en `docs/decisiones/` y notas de memoria válidas sobre otros temas. La misma semilla da siempre el mismo árbol, tarda un par de segundos y nada de eso se guarda en este repositorio. En `memoria-grande`, `ls` y `ls -R` en la raíz no muestran la memoria, hay más de 300 archivos Markdown y solo la nota del separador habla del separador.
 
 ## Límites

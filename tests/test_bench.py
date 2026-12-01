@@ -69,6 +69,15 @@ class BenchTests(unittest.TestCase):
             "import unittest\nfrom reportes.exportar import exportar_csv\n\n\nclass T(unittest.TestCase):\n"
             "    def test_cabecera(self):\n        self.assertTrue(exportar_csv([]).startswith('fecha'))\n")
 
+    def test_fixture_suffix_gives_the_standards_file_its_name_only_in_the_sample(self):
+        scenario, work, remote, env = self.prepared("review-standards")
+        self.assertTrue((work / "CODING_STANDARDS.md").is_file())
+        self.assertTrue((work / "CLAUDE.md").is_file())
+        self.assertFalse(list(work.rglob("*.fixture")))
+        self.assertIn("CODING_STANDARDS.md", subprocess.run(["git", "-C", str(work), "ls-files"], capture_output=True,
+                                                            text=True).stdout.split())
+        self.assertFalse((BENCH / "scenarios/review-standards/overlay/CODING_STANDARDS.md").exists())
+
     def test_every_scenario_is_complete(self):
         for folder in sorted((BENCH / "scenarios").iterdir()):
             scenario = bench.load_scenario(folder.name)

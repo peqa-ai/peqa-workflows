@@ -12,7 +12,8 @@ Cada repositorio tiene el suyo. En un conjunto con Git submodules, cada hijo gua
 Stack: Python 3.12, FastAPI, SQLAlchemy 2, pytest. Comprobaciones: `make lint`, `make test`.
 
 ## Tipos
-- Toda función pública lleva anotaciones de tipo completas; `Any` solo en adaptadores de terceros, con un comentario que diga por qué. (automatizada: mypy `disallow_untyped_defs`)
+- Toda función pública lleva anotaciones de tipo completas. (automatizada: mypy `disallow_untyped_defs`)
+- `Any` explícito solo en adaptadores de terceros, con un comentario que diga por qué.
 
 ## Errores
 - Los endpoints devuelven errores con `ProblemDetail`; nunca un `dict` armado a mano. Así el cliente tiene un solo formato que interpretar.
@@ -25,7 +26,7 @@ Stack: Python 3.12, FastAPI, SQLAlchemy 2, pytest. Comprobaciones: `make lint`, 
 - **Secciones por tema.** Cada encabezado agrupa reglas de un tema y es lo que se cita. Mantén los títulos estables: renombrarlos rompe las citas de revisiones abiertas.
 - **Una regla por viñeta**, en una frase que se pueda comprobar en el código. Añade el porqué cuando no sea obvio y un ejemplo cuando la regla sola sea ambigua.
 - **Obligatoria por defecto.** Empieza con `Recomendada:` una preferencia: se revisa, pero no bloquea.
-- **Automatizada.** `(automatizada: <herramienta> <regla>)` marca la regla que ya comprueba un linter, el sistema de tipos o un test. La revisión manual la omite cuando esa comprobación corre en el PR o en la sesión, y la revisa si no corre.
+- **Automatizada.** `(automatizada: <herramienta> <regla>)` marca la regla que ya comprueba un linter, el sistema de tipos o un test. La etiqueta cubre solo lo que esa regla de la herramienta comprueba: si la viñeta pide más, sepárala. La revisión manual omite la regla cuando esa comprobación corre en el PR o en la sesión sobre los archivos cambiados, y la revisa si no corre.
 - **Comprobaciones.** Nombra los comandos que el proyecto ya tiene; la configuración vive en sus archivos y no se copia aquí.
 - **Cita.** Un hallazgo o un brief citan `archivo § sección`, por ejemplo `services/api/CODING_STANDARDS.md § Errores`, y opcionalmente el ancla: `services/api/CODING_STANDARDS.md#errores`.
 
@@ -58,8 +59,12 @@ Un monorepo sin submódulos usa la misma tabla para sus carpetas, o un `CODING_S
 
 ```sh
 python3 <plugin>/scripts/coding_standards.py resolve --repo <raíz> --path <ruta> [--path <ruta> ...]
-git diff --name-only <base>...HEAD | python3 <plugin>/scripts/coding_standards.py resolve --repo <raíz> --paths-from -
+git diff --name-only -z <base>...HEAD | python3 <plugin>/scripts/coding_standards.py resolve --repo <raíz> --paths-from - --null
 ```
+
+Usa `-z` con `--null`: sin ellos, Git entrecomilla y escapa los nombres con acentos y el helper no los reconoce.
+
+`state` resume el resultado: `applies` si algún estándar rige las rutas, `none` si se comprobó que ninguno las rige y `unknown` si puede haber reglas que el mapa no leyó (un hijo sin inicializar, una ruta con enlaces simbólicos, un padre visto solo desde el hijo). Decide con `state`, no con `found`: `unknown` nunca equivale a «no hay estándares».
 
 Para cada ruta devuelve los archivos que la rigen, del más general al más específico: cada `CODING_STANDARDS.md` en sus carpetas desde la raíz, más los que le asigne una tabla de enrutamiento. Una ruta de submódulo (un gitlink que cambió en el padre) recibe también el estándar del hijo. Sin rutas, mapea el conjunto. Lista los encabezados citables de cada archivo y estos problemas:
 
@@ -67,8 +72,9 @@ Para cada ruta devuelve los archivos que la rigen, del más general al más espe
 | --- | --- |
 | `NO_STANDARDS` (en `paths[].unknown`) | Ningún estándar rige esa ruta. |
 | `SUBMODULE_NOT_INITIALIZED` | El hijo no está en el checkout: su estándar es desconocido, no inexistente. |
+| `STANDARDS_FILE_UNSAFE`, `SUBMODULE_UNSAFE` | El archivo o el hijo se alcanza por un enlace simbólico o no es un archivo normal: no se lee y su estándar es desconocido. |
 | `REPOSITORY_WITHOUT_STANDARDS` | El padre tiene estándar y ese hijo no; rigen solo las reglas comunes. |
-| `SUBMODULE_NOT_ROUTED`, `ROUTING_TABLE_MISSING` | La tabla del padre no cubre un hijo, o falta. |
+| `SUBMODULE_NOT_ROUTED`, `ROUTING_TABLE_MISSING` | La tabla de un repositorio con submódulos, en cualquier nivel, no tiene una fila exacta para un hijo directo, o falta. |
 | `ROUTE_TARGET_MISSING`, `ROUTE_TARGET_UNVERIFIED` | Una fila apunta a un archivo que no existe, o que está en un hijo ausente. |
 | `AGENTS_POINTER_MISSING` | Ni `AGENTS.md` ni `CLAUDE.md` de ese repositorio nombran `CODING_STANDARDS.md`. |
 | `PARENT_STANDARDS_NOT_READ` | `--repo` es un submódulo y su padre tiene estándar: sus reglas comunes también rigen y este mapa no las incluye. |
@@ -79,11 +85,11 @@ Ejecútalo desde la raíz del conjunto, con las rutas relativas al padre: así c
 
 ## Implementar con estándares
 
-`dirige` aplica esta sección cuando `resolve` devuelve `found: true`.
+`dirige` aplica esta sección cuando `resolve` devuelve `state: applies` o `state: unknown`.
 
 1. Antes de dividir, resuelve los estándares de las rutas que el plan prevé tocar, en el padre y en cada hijo.
 2. Cada brief nombra los archivos y secciones que rigen sus archivos, con la indicación de leerlos antes de editar y de declarar en su informe cualquier regla que no pudo cumplir y por qué. Entrega las rutas de los archivos, no una copia: el hijo los lee del checkout.
-3. Un hijo ausente (`SUBMODULE_NOT_INITIALIZED`) que haya que tocar se inicializa según [trabajo desde el repositorio padre](submodules.md); después se resuelve otra vez.
+3. Un hijo ausente (`SUBMODULE_NOT_INITIALIZED`) que haya que tocar se inicializa según [trabajo desde el repositorio padre](submodules.md); después se resuelve otra vez. Si `state` sigue en `unknown`, el brief y el informe final dicen qué estándar quedó sin leer.
 4. Antes de la compuerta de revisión, resuelve otra vez con las rutas realmente cambiadas y entrega el resultado a `revisa`.
 5. El informe final nombra los estándares aplicados por repositorio, o dice que no había.
 6. Si el encargo atendió comentarios de una revisión humana, el informe final ofrece la [retro de `estandares`](../skills/estandares/references/retro.md), que propone convertirlos en reglas o comprobaciones.
@@ -98,7 +104,8 @@ Ejecútalo desde la raíz del conjunto, con las rutas relativas al padre: así c
 1. El padre ejecuta `resolve` desde la raíz del conjunto con los archivos cambiados de cada repositorio revisado, como rutas relativas a esa raíz, y entrega su salida al revisor junto al diff.
 2. El revisor lee los archivos y comprueba cada regla aplicable en las líneas cambiadas y en lo que esas líneas tocan. Una regla automatizada se omite si su herramienta corrió y pasó; si no corrió, se revisa.
 3. Cada incumplimiento es un hallazgo con su campo `standard`: `{"file": "<ruta relativa>", "section": "<encabezado>"}`. Una regla obligatoria es material: su severidad depende del impacto, y `low` es lo normal para una regla sin efecto en el comportamiento. Una `Recomendada:` es no material: queda en el consolidado, no bloquea y no va como comentario en línea.
-4. El criterio `standards` del informe es `cumple` si no quedan incumplimientos obligatorios abiertos, `no cumple` si queda alguno y `no verificado` si una ruta cambiada tiene estándar desconocido (`SUBMODULE_NOT_INITIALIZED`) o el revisor no pudo leerlo.
-5. Sin estándares (`found: false`, o `NO_STANDARDS` en todas las rutas), la revisión es la de siempre: el criterio `standards` queda `no aplica` con la evidencia «No hay CODING_STANDARDS.md que rija las rutas cambiadas». Puede sugerirse `estandares` en el informe; la ausencia no es un hallazgo.
+4. El criterio `standards` del informe es `no cumple` si queda algún incumplimiento obligatorio abierto; si no, `no verificado` cuando `state` es `unknown` o el revisor no pudo leer un estándar, y `cumple` en otro caso. El validador rechaza un criterio `cumple` o `no aplica` junto a un hallazgo material abierto con `standard`.
+5. Si el diff cambia un `CODING_STANDARDS.md` o una tabla de enrutamiento, resuelve también en la base (por ejemplo en un worktree de la base) y compara. El cambio de una regla es parte del cambio revisado: se adjudica contra el encargo, y una regla retirada o relajada sin que nadie lo pidiera es un hallazgo. El código se revisa contra la versión de la base mientras ese cambio de regla no esté aceptado.
+6. Solo con `state: none` la revisión es la de siempre: el criterio `standards` queda `no aplica` con la evidencia «No hay CODING_STANDARDS.md que rija las rutas cambiadas». Puede sugerirse `estandares` en el informe; la ausencia no es un hallazgo.
 
 Un estándar no amplía el alcance: una regla incumplida en código que el cambio no tocó queda fuera del informe.
