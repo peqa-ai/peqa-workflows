@@ -170,6 +170,18 @@ def result(path, data):
     return {'ledger': str(path), 'identity': data.get('identity') if data else None, 'pr_url': data.get('pr_url') if data else None, 'initialized': data is not None, 'used': used, 'remaining': max(0, LIMIT - used), 'limit': LIMIT, 'over_budget': used > LIMIT, 'extra_used': max(0, used - LIMIT), 'passes': data['passes'] if data else []}
 
 
+def merge(data, source, source_identity):
+    """Append the source passes. One that lands past the guide without a documented decision keeps
+    its provenance, so the report can say where an unexplained extra came from."""
+    tokens = {p['token'] for p in data['passes']}
+    for item in source['passes']:
+        if item['token'] in tokens:
+            continue
+        data['passes'].append(item)
+        if len(data['passes']) > LIMIT and not documented(item):
+            item.setdefault('merged_from', source_identity)
+
+
 def extra_warning(number):
     return (f'{label(number)}: this pass exceeds the recommended {LIMIT} passes per PR. '
             'It is recorded as extra with its reason and requester; the consolidated report must say so.')
@@ -253,7 +265,7 @@ def read_only_database(repo):
 
 def requested_identity(value):
     """Ledger identity for a PR web URL or a change-* label."""
-    if value.startswith('https://'):
+    if value[:8].lower() == 'https://':
         return pr_identity(value)
     if not CHANGE_ID.fullmatch(value):
         raise BudgetError('PR_URL_REQUIRED_OR_CHANGE_ID')
@@ -337,8 +349,7 @@ def run(args):
             if data is None:
                 data = {'identity': identity, 'pr_url': pr_url, 'created_at': source['created_at'], 'passes': []}
                 entries[identity] = data
-            tokens = {p['token'] for p in data['passes']}
-            data['passes'].extend(p for p in source['passes'] if p['token'] not in tokens)
+            merge(data, source, source_identity)
             entries[source_identity] = {'redirect': identity}
             save(path, database)
             return result(path, data)
@@ -420,6 +431,10 @@ def run(args):
             requested_by = _safe_label(args.requested_by, 'INVALID_REQUESTED_BY')
             if reason is None or requested_by is None:
                 raise BudgetError('EXTRA_PASS_REASON_REQUIRED')
+            if documented(review):
+                # The first documented decision is the record; repeating it is harmless, replacing it is not.
+                if (review['reason'], review['requested_by']) != (reason, requested_by):
+                    raise BudgetError('EXTRA_PASS_ALREADY_DOCUMENTED')
             review.update(extra=True, reason=reason, requested_by=requested_by)
             save(path, database)
             return {**result(path, data), 'token': review['token'], 'label': label(number), 'extra': True,
@@ -430,6 +445,9 @@ def run(args):
                 raise BudgetError('UNKNOWN_RESERVATION')
             if review['status'] not in ['reserved', args.status]:
                 raise BudgetError('RESERVATION_ALREADY_FINISHED')
+            # Failed and cancelled keep their consumption; only a completed extra must carry its decision.
+            if args.status == 'completed' and position(data, review) > LIMIT and not documented(review):
+                raise BudgetError('EXTRA_PASS_REASON_REQUIRED')
             review.update(status=args.status, finished_at=now())
             save(path, database)
             return result(path, data)
@@ -443,8 +461,7 @@ def run(args):
         if not CHANGE_ID.fullmatch(source_identity):
             raise BudgetError('LEGACY_PR_ASSOCIATION_REQUIRED' if LEGACY_ID.fullmatch(source_identity)
                               else 'SOURCE_CHANGE_ALREADY_BOUND_TO_ANOTHER_PR')
-        tokens = {p['token'] for p in data['passes']}
-        data['passes'].extend(p for p in source['passes'] if p['token'] not in tokens)
+        merge(data, source, source_identity)
         # Counter and alias are committed together, including across process interruption.
         entries[source_identity] = {'redirect': identity}
         save(path, database)

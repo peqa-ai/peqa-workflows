@@ -23,9 +23,11 @@ standards/controls/limitations. trace has models: string list, route: string,
 cr: string list, plus optional metadata keys (pr_url, budget_id, base, head,
 requested_model, effective_model, requested_effort, effective_effort,
 session_model, fallback). When pr_url or budget_id (a change-* label) has a
-review ledger in this repository, cr must name its latest pass with the same
-ordinal and guide marker (CR n/3, or CR n/3+ beyond the guide), and render
-adds each extra pass's reason and requester from the ledger. requester is a caller-confirmed name or null, never
+review ledger in this repository, the first CR label after that identity in cr
+must match the latest pass (CR n/3, or CR n/3+ beyond the guide); a PR-shaped
+pr_url the ledger helper cannot normalize is rejected. render adds each extra
+pass's reason, requester and provenance from the ledger, redacted like every
+field, or says the budget was not checked against a ledger. requester is a caller-confirmed name or null, never
 inferred. Use `template` to obtain a complete incomplete-review document with
 live scope.
 
@@ -569,72 +571,119 @@ def _bounded_json(value):
         return False
 
 
-def _budget_history(trace, repo):
-    """(identity names, ledger entry) for the reviewed PR or change, read-only; None when unrecorded.
+PR_SHAPED_URL = re.compile(r'(?i)^[a-z][a-z0-9+.-]*://[^/\s]+/[^/\s]+/[^/\s]+/pull/[0-9]+(?:[/?#]|$)')
+CR_REFERENCE = re.compile(r'(?P<url>(?i:https?)://[^\s/]+/[^\s/]+/[^\s/]+/pull/[0-9]+(?![0-9])/?)'
+                          r'|(?P<change>\bchange-[a-z0-9][a-z0-9-]{0,79}(?![a-z0-9-]))'
+                          r'|\bCR (?P<number>[1-9][0-9]{0,3})/(?P<limit>[0-9]+)(?P<plus>\+?)(?![0-9])')
 
-    An unparseable pr_url is display-only and has no ledger to contrast; a ledger that exists
-    but cannot be read is an error, never a skipped check."""
-    value = trace.get('pr_url') or trace.get('budget_id')
-    if not value:
-        return None
+
+def _budget_history(trace, repo):
+    """(identity, ledger entry) for the reviewed PR or change, read-only; None when nothing to contrast.
+
+    pr_url wins when it resolves; a pr_url that is only display text falls back to budget_id. A
+    PR-shaped URL the ledger helper cannot normalize (http://, /files) is rejected rather than
+    silently left unchecked. A ledger that exists but cannot be read is an error."""
+    budget = _budget()
+    candidates = []
+    pr_url = trace.get('pr_url')
+    if pr_url:
+        try:
+            budget.pr_identity(pr_url)
+            candidates.append(pr_url)
+        except budget.BudgetError:
+            if PR_SHAPED_URL.match(pr_url):
+                raise CheckError('PR_URL_NOT_CANONICAL') from None
+    if trace.get('budget_id'):
+        if not budget.CHANGE_ID.fullmatch(trace['budget_id']):
+            raise CheckError('TRACE_INVALID')
+        candidates.append(trace['budget_id'])
+    for value in candidates:
+        try:
+            data = budget.history(repo, value)
+        except (budget.BudgetError, budget.GitPathError, OSError, ValueError, TypeError, KeyError,
+                AttributeError, RecursionError, subprocess.TimeoutExpired):
+            raise CheckError('BUDGET_LEDGER_UNREADABLE') from None
+        if data is not None:
+            return value, data
+    return None
+
+
+def _alias_of(repo, change, data):
+    """A change-* label the ledger redirects to this PR or change (attach keeps it as an alias)."""
     budget = _budget()
     try:
-        identity, canonical, _ = budget.requested_identity(value)
-    except budget.BudgetError:
-        if trace.get('pr_url'):
-            return None
-        raise CheckError('TRACE_INVALID')
-    try:
-        data = budget.history(repo, value)
+        other = budget.history(repo, change)
     except (budget.BudgetError, budget.GitPathError, OSError, ValueError, TypeError, KeyError,
             AttributeError, RecursionError, subprocess.TimeoutExpired):
-        raise CheckError('BUDGET_LEDGER_UNREADABLE') from None
-    if data is None:
-        return None
-    names = {value, canonical or value, data.get('identity') or value}
-    return names, data
+        return False
+    return other is not None and other.get('identity') == data.get('identity')
 
 
-def _budget_mismatch(trace, history):
+def _declared_labels(trace, value, data, repo):
+    """The CR label each cr entry declares for this PR or change: the first label after its identity.
+
+    Identities are compared exactly (a resolved PR URL or a whole change id), never as substrings, so
+    /pull/4 does not claim /pull/42. Labels before any identity belong to the entry itself and count
+    only when no entry names this PR or change."""
+    budget = _budget()
+    ours, unnamed = [], []
+    for entry in trace['cr']:
+        owner, taken = None, set()
+        for match in CR_REFERENCE.finditer(entry):
+            if match.group('url'):
+                try:
+                    owner = 'this' if budget.pr_identity(match.group('url'))[0] == data.get('identity') else 'other'
+                except budget.BudgetError:
+                    owner = 'other'
+            elif match.group('change'):
+                change = match.group('change')
+                owner = 'this' if change in (value, data.get('identity')) or _alias_of(repo, change, data) else 'other'
+            elif owner not in taken:
+                taken.add(owner)
+                label = (int(match.group('number')), match.group('limit'), match.group('plus') == '+')
+                if owner == 'this':
+                    ours.append(label)
+                elif owner is None:
+                    unnamed.append(label)
+    return ours or unnamed
+
+
+def _budget_mismatch(trace, history, repo):
     """True when cr omits or contradicts the ledger's latest pass for this PR or change."""
-    names, data = history
+    value, data = history
     budget = _budget()
     used = len(data['passes'])
-    def names_this_change(entry):
-        if any(name and name in entry for name in names):
-            return True
-        for url in re.findall(r'https://[^\s:]+(?::[0-9]+)?/[^\s]+?/pull/[0-9]+/?', entry):
-            try:
-                if budget.pr_identity(url)[0] == data.get('identity'):
-                    return True
-            except budget.BudgetError:
-                continue
-        return False
-    marked = [entry for entry in trace['cr'] if names_this_change(entry)]
-    if not marked:
-        marked = [entry for entry in trace['cr'] if not re.search(r'https://|\bchange-[a-z0-9]', entry)]
-    labels = [(int(number), plus == '+') for entry in marked
-              for number, plus in re.findall(r'\bCR ([1-9][0-9]{0,3})/' + str(budget.LIMIT) + r'(\+?)(?![0-9])', entry)]
+    labels = _declared_labels(trace, value, data, repo)
     if not labels:
         return used > 0
-    if max(number for number, _ in labels) != used:
+    if any(limit != str(budget.LIMIT) for _, limit, _ in labels):
         return True
-    return any(plus != (number > budget.LIMIT) for number, plus in labels)
+    if max(number for number, _, _ in labels) != used:
+        return True
+    return any(plus != (number > budget.LIMIT) for number, _, plus in labels)
 
 
-def _extra_passes_text(history, es):
+def _budget_note(history, es, local_root=None):
+    """Ledger facts appended to the Budget header: each extra pass's decision, or that nothing was checked.
+
+    Ledger text is redacted before escaping, like every report field, so a local path never reaches
+    the publishable copy."""
     if not history:
-        return ''
+        return ' (' + ('no contrastado con el registro' if es else 'not checked against the ledger') + ')'
     budget = _budget()
     parts = []
     for number, item in enumerate(history[1]['passes'], 1):
         if number <= budget.LIMIT:
             continue
-        reason = item.get('reason') or ('sin motivo registrado' if es else 'no recorded reason')
-        requester = item.get('requested_by') or ('sin solicitante registrado' if es else 'no recorded requester')
-        parts.append(_escape(budget.label(number)) + (' supera la guía de ' if es else ' exceeds the guide of ') +
-                     str(budget.LIMIT) + ('; motivo: ' if es else '; reason: ') + _escape(reason) +
-                     ('; solicitada por: ' if es else '; requested by: ') + _escape(requester))
+        item = _redact_root({key: item.get(key) for key in ('reason', 'requested_by', 'merged_from')}, local_root)
+        reason = item['reason'] or ('sin motivo registrado' if es else 'no recorded reason')
+        requester = item['requested_by'] or ('sin solicitante registrado' if es else 'no recorded requester')
+        text = (_escape(budget.label(number)) + (' supera la guía de ' if es else ' exceeds the guide of ') +
+                str(budget.LIMIT) + ('; motivo: ' if es else '; reason: ') + _escape(reason) +
+                ('; solicitada por: ' if es else '; requested by: ') + _escape(requester))
+        if item['merged_from']:
+            text += ('; unida desde ' if es else '; merged from ') + _escape(item['merged_from'])
+        parts.append(text)
     if not parts:
         return ''
     return ' (' + ('pasada extra según el registro: ' if es else 'extra pass per the ledger: ') + ' · '.join(parts) + ')'
@@ -728,7 +777,7 @@ def validate_report(report, repo):
     else:
         try:
             history = _budget_history(trace, repo)
-            if history and _budget_mismatch(trace, history):
+            if history and _budget_mismatch(trace, history, repo):
                 error('CR_LEDGER_MISMATCH')
         except CheckError as exc:
             error(str(exc))
@@ -938,7 +987,7 @@ def render_report(report, repo, language=None, local_root=None):
     elif head_ref:
         rev_text = ' (HEAD ' + _code(head_ref) + ')'
     cr_text = ', '.join(_escape(value) for value in trace['cr']) if trace['cr'] else ('No registrado' if es else 'Not recorded')
-    cr_text += _extra_passes_text(_budget_history(trace, repo), es)
+    cr_text += _budget_note(_budget_history(trace, repo), es, local_root)
     lines = ['# ' + ('Review consolidado: ' if es else 'Consolidated review: ') + names[report['recommendation']],
              '', attribution, '',
              '**' + ('Mínimos del cambio' if es else 'Change minimums') + ':** ' + states[report['minimums']],

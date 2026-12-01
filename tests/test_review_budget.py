@@ -140,6 +140,40 @@ class ReviewBudgetTests(unittest.TestCase):
         self.assert_undocumented_extra_is_refused(PR, 'legacy-pending', 'b' * 40)
         self.assert_justify_documents_without_charging(PR, 'legacy-pending', 'b' * 40, 4)
 
+    def test_justify_keeps_the_first_documented_decision(self):
+        self.initialize(used=3)
+        _, extra = self.call('reserve', PR, '--head', 'a' * 40, '--reason', 'Motivo A', '--requested-by', 'Ana')
+        rc, same = self.call('justify', PR, '--token', extra['token'], '--reason', 'Motivo A', '--requested-by', 'Ana')
+        self.assertEqual((rc, same['label']), (0, 'CR 4/3+'))
+        before = self.ledger_path().read_bytes()
+        rc, data = self.call('justify', PR, '--token', extra['token'], '--reason', 'Motivo B', '--requested-by', 'Beto')
+        self.assertEqual((rc != 0, data['error']), (True, 'EXTRA_PASS_ALREADY_DOCUMENTED'))
+        self.assertEqual(self.ledger_path().read_bytes(), before)
+        recorded = self.call('inspect', PR)[1]['passes'][3]
+        self.assertEqual((recorded['reason'], recorded['requested_by']), ('Motivo A', 'Ana'))
+
+    def test_completed_extra_needs_its_decision_and_merged_passes_keep_provenance(self):
+        self.initialize('change-done')
+        _, done = self.call('reserve', 'change-done', '--head', 'a' * 40)
+        self.call('claim', 'change-done', '--head', 'a' * 40, '--token', done['token'])
+        self.call('finish', 'change-done', '--token', done['token'], '--status', 'completed')
+        _, pending = self.call('reserve', 'change-done', '--head', 'b' * 40)
+        self.initialize(PR, used=3)
+        rc, attached = self.call('attach', PR, '--from-id', 'change-done')
+        self.assertEqual((rc, attached['used']), (0, 5))
+        self.assertEqual([item.get('merged_from') for item in attached['passes'][3:]], ['change-done', 'change-done'])
+        self.assertFalse(any('merged_from' in item for item in attached['passes'][:3]))
+        rc, data = self.call('finish', PR, '--token', pending['token'], '--status', 'completed')
+        self.assertEqual((rc != 0, data['error']), (True, 'EXTRA_PASS_REASON_REQUIRED'))
+        self.assertEqual(self.call('inspect', PR)[1]['passes'][4]['status'], 'reserved')
+        rc, cancelled = self.call('finish', PR, '--token', pending['token'], '--status', 'cancelled')
+        self.assertEqual((rc, cancelled['passes'][4]['status'], cancelled['used']), (0, 'cancelled', 5))
+        self.initialize('change-documented', used=3)
+        _, extra = self.call('reserve', 'change-documented', '--head', 'c' * 40, '--reason', 'R', '--requested-by', 'P')
+        rc, finished = self.call('finish', 'change-documented', '--token', extra['token'], '--status', 'completed')
+        self.assertEqual((rc, finished['passes'][3]['status']), (0, 'completed'))
+        self.assertNotIn('merged_from', finished['passes'][3])
+
     def test_justify_only_applies_to_pending_passes_beyond_the_guide(self):
         self.initialize()
         _, first = self.call('reserve', PR, '--head', 'a' * 40)

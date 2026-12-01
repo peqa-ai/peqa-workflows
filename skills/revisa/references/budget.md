@@ -30,7 +30,7 @@ A partir de la cuarta, `reserve` exige `--reason` (qué arreglos o hallazgos com
 python3 "$REVIEW_BUDGET_SCRIPT" justify --repo "$REVIEW_REPO" --pr-url "$REVIEW_PR_URL" --token "$REVIEW_TOKEN" --reason "$REVIEW_REASON" --requested-by "$REVIEW_REQUESTED_BY"
 ```
 
-`justify` solo acepta una reserva pendiente, sin despacho y más allá de la guía. Si decides no hacer esa pasada, ciérrala con `finish --status cancelled`; su consumo se conserva.
+`justify` solo acepta una reserva pendiente, sin despacho y más allá de la guía. Repetir la misma decisión no cambia nada; reemplazar una ya documentada devuelve `EXTRA_PASS_ALREADY_DOCUMENTED`. Si decides no hacer esa pasada, ciérrala con `finish --status cancelled`; su consumo se conserva. `finish --status completed` también exige la decisión documentada más allá de tres. Una pasada que `attach` o `migrate` llevan más allá de la guía sin decisión documentada guarda `merged_from` con la identidad de origen, y el consolidado la muestra.
 
 El consolidado se contrasta con este registro: `review_checks.py` exige que `trace.cr` nombre la última pasada con su ordinal y su marca (`CR 4/3+`) y el render añade el motivo y el solicitante de cada pasada extra. Ver [informe consolidado](report.md).
 
