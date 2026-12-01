@@ -413,6 +413,12 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
             with self.subTest(standard=bad), self.assertRaises(self.plan.PlanError):
                 self.payload([self.finding(standard=bad)])
 
+    def test_cited_heading_keeps_its_spacing_for_local_root_redaction(self):
+        rooted = self.finding(path='src/auth.py', line=13,
+                              standard={'file': 'a/CODING_STANDARDS.md', 'section': 'Rutas en /tmp/mi  raíz/src'})
+        body = self.payload([rooted], local_root='/tmp/mi  raíz')['payload']['comments'][0]['body']
+        self.assertNotIn('/tmp/mi', body)
+
     def test_hunk_content_that_looks_like_a_header_stays_content(self):
         diff = (
             'diff --git a/a.c b/a.c\n--- a/a.c\n+++ b/a.c\n'

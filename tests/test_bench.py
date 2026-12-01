@@ -91,6 +91,20 @@ class BenchTests(unittest.TestCase):
         self.assertIn("CODING_STANDARDS.md", changed)
         self.assertFalse([name for name in changed if name.endswith(".fixture")])
 
+    def test_only_the_layer_fixtures_are_renamed(self):
+        scenario = bench.load_scenario("review-standards")
+        folder = Path(self.tmp.name) / "scenario"
+        shutil.copytree(scenario["folder"], folder)
+        (folder / "overlay" / "parser.fixture").write_text("datos de una muestra\n")
+        work, _ = bench.prepare(self.run_dir, {**scenario, "folder": folder, "branch": "fix/cliente.fixture"})
+        self.assertTrue((work / "parser.fixture").is_file() is False and (work / "parser").is_file())
+        changed = subprocess.run(["git", "-C", str(work), "diff", "--name-status", "main...HEAD"],
+                                 capture_output=True, text=True)
+        self.assertEqual(changed.returncode, 0, changed.stderr)
+        self.assertNotIn("parser", changed.stdout, "a file outside the change layer is not part of the change")
+        self.assertEqual(subprocess.run(["git", "-C", str(work), "branch", "--show-current"], capture_output=True,
+                                        text=True).stdout.strip(), "fix/cliente.fixture")
+
     def test_every_scenario_is_complete(self):
         for folder in sorted((BENCH / "scenarios").iterdir()):
             scenario = bench.load_scenario(folder.name)

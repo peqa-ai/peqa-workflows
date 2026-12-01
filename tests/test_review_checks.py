@@ -323,6 +323,14 @@ class ReviewChecksTests(unittest.TestCase):
         self.assertFalse(scope['coverage']['complete'])
         self.assertNotIn('outside secret', json.dumps(scope))
 
+    def test_cited_heading_with_backtick_runs_renders_as_one_code_span(self):
+        report = self.report()
+        report['criteria']['standards'] = {'status': 'met', 'evidence': 'Aplicado.'}
+        report['findings'] = [{'id': 'S1', 'material': False, 'status': 'open', 'evidence': 'x',
+                               'standard': {'file': 'CODING_STANDARDS.md', 'section': 'Usa ``a`` y *b*'}}]
+        rendered = self.cli('render', '--language', 'es', report=report).stdout
+        self.assertIn('§ ```Usa ``a`` y *b*```', rendered)
+
     def test_standards_axis_is_optional_validated_and_rendered_next_to_requirements(self):
         report = self.report()
         self.assertEqual(self.validate(report), {'valid': True, 'errors': []}, 'reports before 0.26.0 stay valid')

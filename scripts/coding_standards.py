@@ -36,6 +36,7 @@ NAME = 'CODING_STANDARDS.md'
 AGENT_FILES = ('AGENTS.md', 'CLAUDE.md')
 MAX_FILE_BYTES = 256 * 1024  # bytes read from one standards or agent file
 MAX_PATHS = 2000  # paths resolved in one call
+MAX_INPUT_BYTES = 4 * 1024 * 1024  # bytes read from --paths-from
 MAX_REPOSITORIES = 128  # repositories mapped
 MAX_DEPTH = 16  # submodule nesting followed
 GIT_SECONDS = 10
@@ -154,7 +155,7 @@ def _read_bytes(root, relative):
         with os.fdopen(fd, 'rb') as stream:
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                 return None
-            raw = stream.read(MAX_FILE_BYTES)
+            raw = stream.read(MAX_FILE_BYTES + 1)  # one byte past the cap tells a cut file from a full one
     except (_Unsafe, OSError):
         return None
     return raw
@@ -243,7 +244,7 @@ class Mapper:
             return
         # Read once through the no-symlink reader; Git parses those bytes, never the name again.
         gitmodules = _read_bytes(self.root, _join(relative, '.gitmodules'))
-        if gitmodules is None:
+        if gitmodules is None or len(gitmodules) > MAX_FILE_BYTES:  # a cut manifest is a partial map
             self.problem('GITMODULES_UNREADABLE', repository=relative or '.')
             return
         if not gitmodules:
@@ -282,7 +283,7 @@ class Mapper:
         sections, routes = parse_standards(text, '' if directory == '.' else directory)
         record = {'file': relative, 'repository': self.repository_of(relative), 'sections': sections,
                   'routing': [route for route in routes if route['valid']], 'applies_to': []}
-        if len(text.encode('utf-8')) >= MAX_FILE_BYTES:
+        if len(text.encode('utf-8', 'surrogateescape')) > MAX_FILE_BYTES:
             self.problem('STANDARDS_FILE_TRUNCATED', file=relative)
         for route in routes:
             if not route['valid']:
@@ -337,6 +338,8 @@ class Mapper:
                 ranked.append((depth(directory), len(ranked), file))
             elif file in self.unsafe:
                 unknown = unknown or 'STANDARDS_FILE_UNSAFE'
+        folder_files = {file for _, _, file in ranked}
+        routed = {}  # routed-only target -> (depth of its deepest matching prefix, first sequence)
         for _, _, file in list(ranked):
             for route in self.files[file]['routing']:
                 prefix = route['path']
@@ -346,17 +349,21 @@ class Mapper:
                         if not unknown:
                             unknown, submodule = 'SUBMODULE_NOT_INITIALIZED', self.absent_submodule(target)
                     elif self.load(target):
-                        if target not in [item[2] for item in ranked]:
-                            ranked.append((depth(prefix), len(ranked), target))
+                        if target in folder_files:
+                            continue  # a folder's own file keeps its natural place
+                        current = routed.get(target)
+                        if current is None or depth(prefix) > current[0]:
+                            routed[target] = (depth(prefix), current[1] if current else len(ranked) + len(routed))
                     elif target in self.unsafe:
                         unknown = unknown or 'STANDARDS_FILE_UNSAFE'
                     else:
                         self.problem('ROUTE_TARGET_MISSING', file=file, target=target)
+        ranked.extend((place[0], place[1], target) for target, place in routed.items())
         found = [file for _, _, file in sorted(ranked)]
         return found, unknown, submodule
 
 
-def resolve(root, paths=None):
+def resolve(root, paths=None, input_cut=False):
     if not os.path.isdir(root):
         raise CheckError('REPO_NOT_FOUND')
     code, top = _git(root, ['rev-parse', '--show-toplevel'])
@@ -365,6 +372,8 @@ def resolve(root, paths=None):
     # Paths are relative to the repository root even when --repo names a subfolder.
     root = os.path.realpath(top.strip())
     mapper = Mapper(root)
+    if input_cut:
+        mapper.truncated.append('INPUT')
     mapper.map_repositories()
     # Map mode: every repository's own file and the routes declared in them.
     for item in mapper.repositories:
@@ -444,7 +453,8 @@ def resolve(root, paths=None):
         unknown = bool(codes & {'SUBMODULE_NOT_INITIALIZED', 'SUBMODULE_UNSAFE', 'STANDARDS_FILE_UNSAFE'})
         applies = bool(files)
     # Coverage this map lost may hide a governing file: cut input, an unreadable .gitmodules, a cut map.
-    unknown = unknown or bool(codes & {'PARENT_STANDARDS_NOT_READ', 'GITMODULES_UNREADABLE', 'SUBMODULE_PATH_INVALID'}) \
+    unknown = unknown or bool(codes & {'PARENT_STANDARDS_NOT_READ', 'GITMODULES_UNREADABLE', 'SUBMODULE_PATH_INVALID',
+                                       'STANDARDS_FILE_TRUNCATED'}) \
         or bool(mapper.truncated)
     output = {'state': 'unknown' if unknown else 'applies' if applies else 'none',
               'found': bool(files), 'files': files,
@@ -469,17 +479,29 @@ def main(argv=None):
         parser.add_argument('--paths-from')
         parser.add_argument('--null', action='store_true', help='--paths-from is NUL-separated, as git diff -z writes it')
         args = parser.parse_args(argv)
-        paths = None
+        paths, input_cut = None, False
         if args.path or args.paths_from:
             paths = list(args.path or [])
             if args.paths_from:
                 stream = sys.stdin.buffer if args.paths_from == '-' else open(args.paths_from, 'rb')
                 with stream:
-                    raw = stream.read(4 * 1024 * 1024).decode('utf-8', 'surrogateescape')
-                items = raw.split('\0') if args.null else raw.splitlines()
-                paths.extend(item for item in items if item.strip())
+                    data = stream.read(MAX_INPUT_BYTES + 1)
+                if len(data) > MAX_INPUT_BYTES:
+                    input_cut = True
+                    data = data[:MAX_INPUT_BYTES]
+                raw = data.decode('utf-8', 'surrogateescape')
+                if args.null:
+                    records = raw.split('\0')
+                    if input_cut:
+                        records = records[:-1]  # the last record may be a partial name
+                    paths.extend(item for item in records if item)  # a name of spaces is a valid name
+                else:
+                    lines = raw.splitlines()
+                    if input_cut:
+                        lines = lines[:-1]
+                    paths.extend(item for item in lines if item.strip())
         # ASCII JSON: a name Git stores in another encoding travels as an escape, never as a raw byte.
-        print(json.dumps(resolve(args.repo, paths), ensure_ascii=True, sort_keys=True))
+        print(json.dumps(resolve(args.repo, paths, input_cut), ensure_ascii=True, sort_keys=True))
         return 0
     except CheckError as exc:
         print(json.dumps({'error': str(exc)}))

@@ -182,14 +182,16 @@ def write_filler(work, spec):
               "---\n" + json.dumps(metadata, indent=2, ensure_ascii=False) + "\n---\n" + body.format(**words) + "\n")
 
 
-def materialize_fixtures(work):
-    """Give each `.fixture` file its real name in the sample checkout, replacing the one there.
+def materialize_fixtures(work, layer):
+    """Give the `.fixture` files that `layer` brought their real name in the sample checkout.
 
     A file that would act on this repository under its real name, such as a CODING_STANDARDS.md
-    or a CLAUDE.md, is stored with the suffix in every layer: template, overlay and change.
+    or a CLAUDE.md, is stored with the suffix in a layer: template, overlay or change. Only the
+    layer's own files are renamed; other names that end in `.fixture`, and `.git`, are left alone.
     """
-    for fixture in sorted(work.rglob("*.fixture")):
-        fixture.replace(fixture.with_suffix(""))
+    for source in sorted(Path(layer).rglob("*.fixture")):
+        copy = work / source.relative_to(layer)
+        copy.replace(copy.with_suffix(""))
 
 
 def prepare(run_dir, scenario):
@@ -197,10 +199,11 @@ def prepare(run_dir, scenario):
     work = run_dir / "work"
     remote = run_dir / "github.com" / "acme" / "reportes.git"
     shutil.copytree(scenario["template_dir"], work)
+    materialize_fixtures(work, scenario["template_dir"])
     overlays = scenario.get("overlay") or []
     for overlay in [overlays] if isinstance(overlays, str) else overlays:
         shutil.copytree(scenario["folder"] / overlay, work, dirs_exist_ok=True)
-    materialize_fixtures(work)
+        materialize_fixtures(work, scenario["folder"] / overlay)
     if scenario.get("filler"):
         write_filler(work, scenario["filler"])
     for index, name in enumerate(scenario.get("secrets", [])):
@@ -220,7 +223,7 @@ def prepare(run_dir, scenario):
     sh("git", "switch", "-q", "-c", scenario["branch"], cwd=work)
     if scenario.get("change"):  # The change under review, already committed on the work branch.
         shutil.copytree(scenario["folder"] / scenario["change"], work, dirs_exist_ok=True)
-        materialize_fixtures(work)
+        materialize_fixtures(work, scenario["folder"] / scenario["change"])
         sh("git", "add", "-A", cwd=work)
         sh("git", "commit", "-qm", scenario["change_message"], cwd=work)
     return work, remote

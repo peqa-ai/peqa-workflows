@@ -541,8 +541,8 @@ def _rule_text(finding: dict) -> str | None:
 
 
 def _literal(text: str) -> str:
-    """Inline code that survives backticks inside the text."""
-    text = _one_line(text)
+    """Inline code that survives backticks inside the text; spacing is kept for the local-root redaction."""
+    text = text.replace('\r', ' ').replace('\n', ' ')
     fence = '`' * (max((len(run) for run in re.findall(r'`+', text)), default=0) + 1)
     pad = ' ' if text.startswith('`') or text.endswith('`') else ''
     return f'{fence}{pad}{text}{pad}{fence}'

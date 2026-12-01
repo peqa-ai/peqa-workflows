@@ -317,6 +317,42 @@ class ResolveTests(Fixture):
         result.stdout.decode('ascii')
         self.assertEqual(json.loads(result.stdout)['paths'][0]['unknown'], 'NO_STANDARDS')
 
+    def test_nested_routes_to_shared_files_keep_the_deepest_prefix(self):
+        table = ('# P\n| `services/` | `docs/common.md` | x | y |\n| `services/api/` | `docs/api.md` | x | y |\n'
+                 '| `services/api/legacy/` | `docs/common.md` | x | y |\n')
+        repo = self.repo('mono', {'AGENTS.md': 'CODING_STANDARDS.md', 'CODING_STANDARDS.md': table,
+                                  'docs/common.md': '# C\n', 'docs/api.md': '# A\n'})
+        self.assertEqual(self.by_path(self.resolve(repo, 'services/api/legacy/a.py'))['services/api/legacy/a.py']
+                         ['standards'], ['CODING_STANDARDS.md', 'docs/api.md', 'docs/common.md'])
+        self.assertEqual(self.by_path(self.resolve(repo, 'services/api/a.py'))['services/api/a.py']['standards'],
+                         ['CODING_STANDARDS.md', 'docs/common.md', 'docs/api.md'])
+
+    def test_files_past_the_read_cap_make_the_map_unknown(self):
+        big = '# R\n' + '- regla\n' * 40000 + '| `x/` | `x.md` | a | b |\n'
+        repo = self.repo('solo', {'AGENTS.md': 'CODING_STANDARDS.md', 'CODING_STANDARDS.md': big})
+        output = self.resolve(repo, 'a.py')
+        self.assertIn({'code': 'STANDARDS_FILE_TRUNCATED', 'file': 'CODING_STANDARDS.md'}, output['problems'])
+        self.assertEqual(output['state'], 'unknown')
+        exact = self.repo('exact', {'AGENTS.md': 'CODING_STANDARDS.md',
+                                    'CODING_STANDARDS.md': '# R\n' + 'x' * (256 * 1024 - 5) + '\n'})
+        self.assertEqual(self.resolve(exact, 'a.py')['state'], 'applies', 'a file exactly at the cap is whole')
+        manifest = '[submodule "pad"]\n\tpath = pad\n' + '#' * (256 * 1024) + '\n[submodule "x"]\n\tpath = x\n'
+        cut = self.repo('cut', {'.gitmodules': manifest})
+        output = self.resolve(cut, 'x/a.py')
+        self.assertIn({'code': 'GITMODULES_UNREADABLE', 'repository': '.'}, output['problems'])
+        self.assertEqual(output['state'], 'unknown')
+
+    def test_input_past_the_cap_is_reported_and_a_space_is_a_name(self):
+        repo = self.repo('solo', {'AGENTS.md': 'CODING_STANDARDS.md'})
+        (repo / ' ').mkdir()
+        (repo / ' ' / 'CODING_STANDARDS.md').write_text('# Espacio\n', encoding='utf-8')
+        code, output = self.run_helper(repo, '--paths-from', '-', '--null', stdin=' \0')
+        self.assertEqual((code, output['paths'][0]['standards']), (0, [' /CODING_STANDARDS.md']))
+        code, output = self.run_helper(repo, '--paths-from', '-', stdin=('a' * 200 + '.py\n') * 22000)
+        self.assertEqual(code, 0)
+        self.assertIn('INPUT', output['truncated'])
+        self.assertEqual(output['state'], 'unknown')
+
     def test_outside_a_repository_is_a_fixed_error(self):
         plain = self.root / 'plain'
         plain.mkdir()

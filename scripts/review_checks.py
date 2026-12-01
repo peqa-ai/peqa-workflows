@@ -737,7 +737,8 @@ def _escape(value):
 
 def _code(value):
     text = str(value).replace('\r', '').replace('\n', ' ')
-    fence = '``' if '`' in text else '`'
+    # Longer than any backtick run inside, so the text stays one literal code span.
+    fence = '`' * (max((len(run) for run in re.findall(r'`+', text)), default=0) + 1)
     if text.startswith('`') or text.endswith('`'):
         text = ' ' + text + ' '
     return fence + text + fence
