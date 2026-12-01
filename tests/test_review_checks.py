@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 import os
 from pathlib import Path
 import shutil
@@ -322,6 +323,21 @@ class ReviewChecksTests(unittest.TestCase):
         scope = self.snapshot()
         self.assertFalse(scope['coverage']['complete'])
         self.assertNotIn('outside secret', json.dumps(scope))
+
+    def test_publishable_render_removes_the_root_before_escaping(self):
+        report = self.report()
+        root = str(self.repo)
+        report['reason'] = f'Ver {root}/sub-dir/a.txt.'
+        report['criteria']['standards'] = {'status': 'met', 'evidence': 'Aplicado.'}
+        report['findings'] = [{'id': 'S1', 'material': False, 'status': 'open', 'evidence': 'x',
+                               'standard': {'file': 'CODING_STANDARDS.md', 'section': f'Usa `{root}/` aquí'}}]
+        plain = self.cli('render', '--language', 'es', report=report).stdout
+        self.assertIn('sub\\-dir', plain, 'without --local-root the escaped root stays, as before')
+        published = self.cli('render', '--language', 'es', '--local-root', root, report=report).stdout
+        escaped = re.sub(r'([\\`*_{}\[\]()#+.!|>-])', r'\\\\\1', root)
+        self.assertNotIn(root, published)
+        self.assertNotIn(escaped, published)
+        self.assertIn('§ ```Usa `` aquí```', published, 'the fence is computed after the root is gone')
 
     def test_cited_heading_with_backtick_runs_renders_as_one_code_span(self):
         report = self.report()

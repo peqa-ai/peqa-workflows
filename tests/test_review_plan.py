@@ -389,7 +389,7 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
         comment = result['payload']['comments'][0]['body']
         self.assertIn('**Regla:** `services/api/CODING_STANDARDS.md` § `Errores`', comment)
         self.assertIn('Regla: `services/api/CODING_STANDARDS.md` § `Errores`', result['payload']['body'])
-        self.assertIn('Rule: services/api/CODING_STANDARDS.md § Errores', result['orca_notes'][0])
+        self.assertIn('Rule: `services/api/CODING_STANDARDS.md` § `Errores`', result['orca_notes'][0])
         # A heading goes as inline code: no link, image, strikethrough or mention once GitHub renders it.
         for section in ('[Tipos](#t) ![x](http://e/x.png)', '~~Obsoleto~~ @equipo', 'Usa `any` ``nunca``'):
             hostile = self.finding(path='src/auth.py', line=13,
@@ -448,6 +448,26 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
         self.assertNotIn('/tmp/r', rule)
         self.assertTrue(rule.endswith(fence))
         self.assertNotIn(fence, inner, 'the fence is longer than any backtick run left after redaction')
+
+    def test_root_in_the_id_or_split_by_a_line_break_never_reaches_either_transport(self):
+        root = '/Volumes/Datos/mi repo'
+        finding = self.finding(id=f'F1 {root}/caso', path='src/auth.py', line=13,
+                               evidence='Falla en /Volumes/Datos/mi\nrepo/a.py al cerrar.')
+        result = self.payload([finding], local_root=root)
+        for text in (result['payload']['comments'][0]['body'], *result['orca_notes']):
+            self.assertNotIn('/Volumes/Datos', text)
+            self.assertNotIn('mi repo', text)
+
+    def test_root_escaped_by_the_markdown_render_is_still_redacted_in_the_summary(self):
+        root = '/Volumes/Datos/proyecto-uno'
+        summary = 'Ver /Volumes/Datos/proyecto\\-uno/a\\.txt y `/Volumes/Datos/proyecto-uno`.'
+        body = self.payload([], summary=summary, local_root=root)['payload']['body']
+        self.assertNotIn('proyecto', body)
+
+    def test_orca_note_cites_the_rule_as_inline_code(self):
+        result = self.payload([self.finding(path='src/auth.py', line=13,
+                                            standard={'file': 'a/CODING_STANDARDS.md', 'section': '*Obligatoria*'})])
+        self.assertIn('§ `*Obligatoria*`', result['orca_notes'][0])
 
     def test_hunk_content_that_looks_like_a_header_stays_content(self):
         diff = (

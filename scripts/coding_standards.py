@@ -218,6 +218,7 @@ class Mapper:
         self.repositories = []  # {'path', 'initialized', 'parent'}
         self.files = {}  # relative file -> record
         self.unsafe = set()  # standards files that could not be read safely
+        self.lost_maps = set()  # repositories ('' for the root) whose submodule map is incomplete
         self.problems = []
         self.truncated = []
 
@@ -230,6 +231,7 @@ class Mapper:
         if len(self.repositories) >= MAX_REPOSITORIES or depth > MAX_DEPTH:
             if 'REPOSITORIES' not in self.truncated:
                 self.truncated.append('REPOSITORIES')
+            self.lost_maps.add(parent if parent not in (None, '.') else '')
             return
         here = os.path.join(self.root, relative) if relative else self.root
         try:
@@ -246,6 +248,7 @@ class Mapper:
         gitmodules = _read_bytes(self.root, _join(relative, '.gitmodules'))
         if gitmodules is None or len(gitmodules) > MAX_FILE_BYTES:  # a cut manifest is a partial map
             self.problem('GITMODULES_UNREADABLE', repository=relative or '.')
+            self.lost_maps.add(relative)
             return
         if not gitmodules:
             return
@@ -253,6 +256,7 @@ class Mapper:
                          data=gitmodules)
         if code not in (0, 1):
             self.problem('GITMODULES_UNREADABLE', repository=relative or '.')
+            self.lost_maps.add(relative)
             return
         for entry in out.split('\0'):
             if '\n' not in entry:
@@ -260,6 +264,7 @@ class Mapper:
             child = _clean(entry.split('\n', 1)[1])
             if child is None:
                 self.problem('SUBMODULE_PATH_INVALID', repository=relative or '.')
+                self.lost_maps.add(relative)
                 continue
             self.map_repositories(_join(relative, child), relative or '.', depth + 1)
 
@@ -285,7 +290,7 @@ class Mapper:
         cut = len(raw) > MAX_FILE_BYTES
         if cut:
             raw = raw[:MAX_FILE_BYTES]
-            raw = raw[:raw.rfind(b'\n') + 1]
+            raw = raw[:max(raw.rfind(b'\n'), raw.rfind(b'\r')) + 1]  # LF, CRLF or CR-only line ends
         text = raw.decode('utf-8', 'replace')
         directory = str(PurePosixPath(relative).parent)
         sections, routes = parse_standards(text, '' if directory == '.' else directory)
@@ -308,6 +313,16 @@ class Mapper:
             if path != '.' and (relative == path or relative.startswith(path + '/')) and len(path) > len(best if best != '.' else ''):
                 best = path
         return best
+
+    def lost_map(self, relative):
+        """The repository with an incomplete submodule map that contains relative, if any.
+
+        Anything below it may sit in a child the map never saw, so its standard is unknown.
+        """
+        for repo in sorted(self.lost_maps, key=len, reverse=True):
+            if not repo or relative == repo or relative.startswith(repo + '/'):
+                return repo or '.'
+        return None
 
     def absent_submodule(self, relative):
         """The uninitialized submodule that contains relative, if any."""
@@ -364,6 +379,8 @@ class Mapper:
                             routed[target] = (depth(prefix), current[1] if current else len(ranked) + len(routed))
                     elif target in self.unsafe:
                         unknown = unknown or 'STANDARDS_FILE_UNSAFE'
+                    elif self.lost_map(target):
+                        unknown = unknown or 'SUBMODULE_MAP_INCOMPLETE'
                     else:
                         self.problem('ROUTE_TARGET_MISSING', file=file, target=target)
         ranked.extend((place[0], place[1], target) for target, place in routed.items())
@@ -404,7 +421,11 @@ def resolve(root, paths=None, input_cut=False):
                 mapper.problem('ROUTE_TARGET_UNVERIFIED', file=file, target=route['standard'],
                                submodule=mapper.absent_submodule(route['standard']))
             elif not mapper.load(route['standard']):
-                mapper.problem('ROUTE_TARGET_MISSING', file=file, target=route['standard'])
+                if mapper.lost_map(route['standard']):
+                    mapper.problem('ROUTE_TARGET_UNVERIFIED', file=file, target=route['standard'],
+                                   submodule_map=mapper.lost_map(route['standard']))
+                else:
+                    mapper.problem('ROUTE_TARGET_MISSING', file=file, target=route['standard'])
         # A repository's own file routes each of its direct submodules by an exact row.
         if file != _join('' if record['repository'] == '.' else record['repository'], NAME):
             continue
@@ -423,8 +444,6 @@ def resolve(root, paths=None, input_cut=False):
     for path in absent:
         mapper.problem('SUBMODULE_NOT_INITIALIZED', submodule=path)
     result_paths = []
-    lost_map = bool({item['code'] for item in mapper.problems} & {'GITMODULES_UNREADABLE', 'SUBMODULE_PATH_INVALID'}) \
-        or 'REPOSITORIES' in mapper.truncated
     if paths is not None:
         if len(paths) > MAX_PATHS:
             mapper.truncated.append('PATHS')
@@ -443,13 +462,15 @@ def resolve(root, paths=None, input_cut=False):
                 if relative not in mapper.files[file]['applies_to']:
                     mapper.files[file]['applies_to'].append(relative)
             entry = {'path': relative, 'repository': mapper.repository_of(relative), 'standards': found}
+            # A path below a repository whose submodule map is incomplete may sit in a child that was
+            # never read, even when the parent's files already govern it.
+            unknown = unknown or ('SUBMODULE_MAP_INCOMPLETE' if mapper.lost_map(relative) else None)
             if unknown:
                 entry['unknown'] = unknown
                 if submodule:
                     entry['submodule'] = submodule
             elif not found:
-                # Without the full submodule map, a path may belong to a child whose standard went unread.
-                entry['unknown'] = 'SUBMODULE_MAP_INCOMPLETE' if lost_map else 'NO_STANDARDS'
+                entry['unknown'] = 'NO_STANDARDS'
             elif not any(mapper.files[file]['repository'] == entry['repository'] for file in found) \
                     and entry['repository'] != '.':
                 entry['note'] = 'REPOSITORY_WITHOUT_STANDARDS'

@@ -35,6 +35,7 @@ Después de integrar las conclusiones, ejecuta:
 ```sh
 python3 "$PEQA_PLUGIN/scripts/review_checks.py" validate --repo "$PEQA_REPO" --report "$PEQA_REPORT"
 python3 "$PEQA_PLUGIN/scripts/review_checks.py" render --repo "$PEQA_REPO" --report "$PEQA_REPORT"
+python3 "$PEQA_PLUGIN/scripts/review_checks.py" render --repo "$PEQA_REPO" --report "$PEQA_REPORT" --local-root "$PEQA_REPO"  # copia publicable
 ```
 
 `validate` devuelve `valid` y códigos de error; exit 0 significa registro coherente y vigente, no aprobación. Un informe que requiere cambios o declara revisión incompleta también puede ser válido. `render` valida antes de producir el [consolidado](../skills/revisa/references/report.md), conservando la recomendación y sus límites. Entrega ese resultado o adapta su presentación manteniendo los mismos datos.

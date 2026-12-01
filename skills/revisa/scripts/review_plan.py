@@ -486,11 +486,29 @@ def _local_root_prefixes(local_root: str | None) -> list[str]:
     return sorted(prefixes, key=len, reverse=True)
 
 
+# Characters a Markdown renderer may have escaped with a backslash (review_checks.py render does).
+MARKDOWN_ESCAPED = set('\\`*_{}[]()#+-.!|>')
+
+
+def _root_pattern(prefix: str) -> str:
+    """The root as written, with any whitespace run where it has one and an optional Markdown escape
+    before punctuation, so neither line folding nor a rendered summary can hide it from the match."""
+    parts = []
+    for run in re.findall(r'\s+|\S', prefix):
+        if run.isspace():
+            parts.append(r'\s+')
+        elif run in MARKDOWN_ESCAPED:
+            parts.append(r'\\?' + re.escape(run))
+        else:
+            parts.append(re.escape(run))
+    return ''.join(parts)
+
+
 def _sanitize_local_root(text: str, local_root: str | None) -> str:
     cleaned = text
     for prefix in _local_root_prefixes(local_root):
-        # The lookahead keeps /work/app from matching inside /work/app-old.
-        cleaned = re.sub(re.escape(prefix) + r'(?:(/)|(?![A-Za-z0-9_-]))',
+        # The lookahead keeps /work/app from matching inside /work/app-old, escaped or not.
+        cleaned = re.sub(_root_pattern(prefix) + r'(?:(\\?/)|(?!\\?[A-Za-z0-9_-]))',
                          lambda match: '' if match.group(1) else '<repo>', cleaned)
     return cleaned
 
@@ -502,7 +520,7 @@ def _redact_finding(finding: dict, local_root: str | None) -> dict:
     so neither the whitespace folding of Orca notes nor the code-span fences can hide the root.
     """
     item = dict(finding)
-    for key in ('evidence', *FINDING_TEXT_FIELDS):
+    for key in ('id', 'evidence', *FINDING_TEXT_FIELDS):
         if isinstance(item.get(key), str):
             item[key] = _sanitize_local_root(item[key], local_root)
     if isinstance(item.get('standard'), dict):
@@ -589,8 +607,9 @@ def _format_orca_note_text(finding: dict) -> str:
     prefix = f'[{fid}' + (f'/{severity}' if severity else '') + '] '
     text = prefix + finding['evidence'].strip()
     if finding.get('standard'):
-        # Orca notes are plain text: the rule goes as written, on one line.
-        text += f" Rule: {finding['standard']['file']} § {finding['standard']['section']}"
+        # Orca publishes each note as a GitHub inline comment: the rule goes as folded inline code.
+        standard = finding['standard']
+        text += f" Rule: {_literal(_one_line(standard['file']))} § {_literal(_one_line(standard['section']))}"
     if finding.get('minimal_fix'):
         text += ' Fix: ' + finding['minimal_fix'].strip()
     return _one_line(text)
@@ -649,14 +668,15 @@ def build_pr_review_payload(
                 continue
             seen_keys.add(dedupe_key)
             redacted = _redact_finding(item, local_root)
-            body = _format_inline_body(redacted, language)
+            # Fields are redacted before formatting; a final pass catches a root rebuilt across fields.
+            body = _sanitize_local_root(_format_inline_body(redacted, language), local_root)
             inline_comments.append({
                 'path': path,
                 'line': line,
                 'side': 'RIGHT',
                 'body': body,
             })
-            note_text = _format_orca_note_text(redacted)
+            note_text = _sanitize_local_root(_format_orca_note_text(redacted), local_root)
             orca_notes.append(f'{path}:{line}:{note_text}')
         else:
             dedupe_key = (fid.strip(), path or '', line or 0)

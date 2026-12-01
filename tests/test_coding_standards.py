@@ -386,6 +386,35 @@ class ResolveTests(Fixture):
         entry = self.by_path(self.resolve(cut, 'x/a.py'))['x/a.py']
         self.assertEqual(entry['unknown'], 'SUBMODULE_MAP_INCOMPLETE')
 
+    def test_a_lost_map_marks_only_paths_under_that_repository_even_with_known_standards(self):
+        manifest = '[submodule "pad"]\n\tpath = pad\n' + '#' * (256 * 1024) + '\n[submodule "child"]\n\tpath = child\n'
+        rules = '# P\n| `child/` | `child/CODING_STANDARDS.md` | x | y |\n'
+        parent = self.repo('parent', {'.gitmodules': manifest, 'CODING_STANDARDS.md': rules,
+                                      'AGENTS.md': 'CODING_STANDARDS.md'})
+        output = self.resolve(parent, 'child/a.py')
+        entry = self.by_path(output)['child/a.py']
+        self.assertEqual(entry['standards'], ['CODING_STANDARDS.md'])
+        self.assertEqual(entry['unknown'], 'SUBMODULE_MAP_INCOMPLETE', 'known common rules do not make it complete')
+        self.assertIn('ROUTE_TARGET_UNVERIFIED', self.codes(output))
+        self.assertNotIn('ROUTE_TARGET_MISSING', self.codes(output))
+        # Only mod lost its map: a sibling outside mod keeps its plain result.
+        mod = self.repo('mod', {'.gitmodules': manifest})
+        top = self.repo('top', {'AGENTS.md': 'CODING_STANDARDS.md', 'CODING_STANDARDS.md':
+                                '# T\n| `mod/` | `mod/CODING_STANDARDS.md` | x | y |\n'})
+        self.git(top, 'submodule', 'add', '-q', str(mod), 'mod')
+        output = self.resolve(top, 'mod/child/a.py', 'outside/a.py')
+        paths = self.by_path(output)
+        self.assertEqual(paths['mod/child/a.py']['unknown'], 'SUBMODULE_MAP_INCOMPLETE')
+        self.assertNotIn('unknown', paths['outside/a.py'])
+
+    def test_a_cut_file_with_cr_only_line_ends_keeps_its_whole_lines(self):
+        body = (b'# General\r| `api/` | `pkg.md` | x | y |\r' + b'x' * (256 * 1024) + b'\r')
+        repo = self.repo('cr', {'AGENTS.md': 'CODING_STANDARDS.md', 'pkg.md': '# Pkg\n'})
+        (repo / 'CODING_STANDARDS.md').write_bytes(body)
+        output = self.resolve(repo, 'api/a.py')
+        self.assertEqual([item['title'] for item in output['files'][0]['sections']], ['General'])
+        self.assertEqual(self.by_path(output)['api/a.py']['standards'], ['CODING_STANDARDS.md', 'pkg.md'])
+
     def test_a_cut_line_input_keeps_a_last_line_that_ended_inside_the_cap(self):
         repo = self.repo('solo', {'AGENTS.md': 'CODING_STANDARDS.md', 'src/CODING_STANDARDS.md': '# S\n'})
         cap = 4 * 1024 * 1024

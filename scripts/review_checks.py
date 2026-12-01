@@ -763,11 +763,41 @@ def _header_model_summary(trace, es):
     return '; '.join(_escape(item) for item in trace['models'])
 
 
-def render_report(report, repo, language=None):
-    """Produce Markdown only after validation; never execute reported commands."""
+def _redact_root(value, local_root):
+    """Every string in the record with the checkout root removed, before any Markdown escape.
+
+    Escaping first would put backslashes inside the root (`proyecto\\-uno`) and a later redaction of
+    the rendered text would no longer find it. Whitespace in the root matches any whitespace run.
+    """
+    if not local_root:
+        return value
+    prefixes = sorted({candidate.rstrip('/') for candidate in (os.path.abspath(local_root), os.path.realpath(local_root))
+                       if len(candidate.rstrip('/')) > 1}, key=len, reverse=True)
+    patterns = [re.compile(''.join(r'\s+' if run.isspace() else re.escape(run) for run in re.findall(r'\s+|\S', prefix))
+                           + r'(?:(/)|(?![A-Za-z0-9_-]))') for prefix in prefixes]
+
+    def clean(item):
+        if isinstance(item, str):
+            for pattern in patterns:
+                item = pattern.sub(lambda match: '' if match.group(1) else '<repo>', item)
+            return item
+        if isinstance(item, list):
+            return [clean(entry) for entry in item]
+        if isinstance(item, dict):
+            return {key: clean(entry) for key, entry in item.items()}
+        return item
+    return clean(value)
+
+
+def render_report(report, repo, language=None, local_root=None):
+    """Produce Markdown only after validation; never execute reported commands.
+
+    With local_root, the publishable copy: the root is removed from every field before rendering.
+    """
     validation = validate_report(report, repo)
     if not validation['valid']:
         raise CheckError(','.join(validation['errors']))
+    report = _redact_root(report, local_root)
     language = language or report['language']
     if language not in ('es', 'en'):
         raise CheckError('LANGUAGE_INVALID')
@@ -929,6 +959,7 @@ def main(argv=None):
         parser.add_argument('--report')
         parser.add_argument('--language', choices=('es', 'en'))
         parser.add_argument('--depth', choices=DEPTHS, default='deep')
+        parser.add_argument('--local-root', help='render: remove this checkout root from every field first')
         args = parser.parse_args(argv)
         if args.action in ('validate', 'render') and not args.report:
             raise CheckError('REPORT_REQUIRED')
@@ -939,7 +970,7 @@ def main(argv=None):
         else:
             report = load_report(args.report)
             if args.action == 'render':
-                print(render_report(report, args.repo, args.language), end='')
+                print(render_report(report, args.repo, args.language, args.local_root), end='')
                 return 0
             output = validate_report(report, args.repo)
         print(json.dumps(output, ensure_ascii=True, sort_keys=True))
