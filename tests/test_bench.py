@@ -105,6 +105,33 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(subprocess.run(["git", "-C", str(work), "branch", "--show-current"], capture_output=True,
                                         text=True).stdout.strip(), "fix/cliente.fixture")
 
+    def custom_layers(self):
+        scenario = bench.load_scenario("review-standards")
+        base = Path(self.tmp.name)
+        template = base / "template"
+        shutil.copytree(scenario["template_dir"], template)
+        folder = base / "scenario"
+        shutil.copytree(scenario["folder"], folder)
+        return scenario, template, folder
+
+    def test_fixtures_behind_a_directory_link_are_renamed_as_copytree_copies_them(self):
+        scenario, template, folder = self.custom_layers()
+        (template / "rules").mkdir()
+        (template / "rules" / "CODING_STANDARDS.md.fixture").write_text("# Reglas\n")
+        os.symlink("rules", template / "alias")
+        work, _ = bench.prepare(self.run_dir, {**scenario, "template_dir": template, "folder": folder})
+        self.assertTrue((work / "alias" / "CODING_STANDARDS.md").is_file())
+        self.assertFalse((work / "alias" / "CODING_STANDARDS.md.fixture").exists())
+
+    def test_a_directory_named_fixture_is_data_not_renamed(self):
+        scenario, template, folder = self.custom_layers()
+        (template / "data.fixture").mkdir()
+        (template / "data.fixture" / "a.json").write_text("{}\n")
+        (folder / "overlay" / "data.fixture").mkdir()
+        (folder / "overlay" / "data.fixture" / "b.json").write_text("{}\n")
+        work, _ = bench.prepare(self.run_dir, {**scenario, "template_dir": template, "folder": folder})
+        self.assertEqual(sorted(path.name for path in (work / "data.fixture").iterdir()), ["a.json", "b.json"])
+
     def test_every_scenario_is_complete(self):
         for folder in sorted((BENCH / "scenarios").iterdir()):
             scenario = bench.load_scenario(folder.name)

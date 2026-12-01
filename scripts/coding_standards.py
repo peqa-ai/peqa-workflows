@@ -270,20 +270,28 @@ class Mapper:
         """Record a standards file once; None if it is absent or unsafe."""
         if relative in self.files:
             return self.files[relative]
-        text = _read(self.root, relative)
-        if text is None:
+        raw = _read_bytes(self.root, relative)
+        if raw is None:
             self.problem('STANDARDS_FILE_UNSAFE', file=relative)
             self.unsafe.add(relative)
             self.files[relative] = None
             return None
-        if text == '':
+        if raw == b'':
             self.files[relative] = None
             return None
+        # The cut is measured on the bytes read, never on re-encoded text: a byte in another encoding
+        # is not a cut. A cut file is parsed only up to its last whole line, so no half heading or
+        # half table row becomes a section or a route.
+        cut = len(raw) > MAX_FILE_BYTES
+        if cut:
+            raw = raw[:MAX_FILE_BYTES]
+            raw = raw[:raw.rfind(b'\n') + 1]
+        text = raw.decode('utf-8', 'replace')
         directory = str(PurePosixPath(relative).parent)
         sections, routes = parse_standards(text, '' if directory == '.' else directory)
         record = {'file': relative, 'repository': self.repository_of(relative), 'sections': sections,
                   'routing': [route for route in routes if route['valid']], 'applies_to': []}
-        if len(text.encode('utf-8', 'surrogateescape')) > MAX_FILE_BYTES:
+        if cut:
             self.problem('STANDARDS_FILE_TRUNCATED', file=relative)
         for route in routes:
             if not route['valid']:
@@ -415,6 +423,8 @@ def resolve(root, paths=None, input_cut=False):
     for path in absent:
         mapper.problem('SUBMODULE_NOT_INITIALIZED', submodule=path)
     result_paths = []
+    lost_map = bool({item['code'] for item in mapper.problems} & {'GITMODULES_UNREADABLE', 'SUBMODULE_PATH_INVALID'}) \
+        or 'REPOSITORIES' in mapper.truncated
     if paths is not None:
         if len(paths) > MAX_PATHS:
             mapper.truncated.append('PATHS')
@@ -438,7 +448,8 @@ def resolve(root, paths=None, input_cut=False):
                 if submodule:
                     entry['submodule'] = submodule
             elif not found:
-                entry['unknown'] = 'NO_STANDARDS'
+                # Without the full submodule map, a path may belong to a child whose standard went unread.
+                entry['unknown'] = 'SUBMODULE_MAP_INCOMPLETE' if lost_map else 'NO_STANDARDS'
             elif not any(mapper.files[file]['repository'] == entry['repository'] for file in found) \
                     and entry['repository'] != '.':
                 entry['note'] = 'REPOSITORY_WITHOUT_STANDARDS'
@@ -496,10 +507,10 @@ def main(argv=None):
                         records = records[:-1]  # the last record may be a partial name
                     paths.extend(item for item in records if item)  # a name of spaces is a valid name
                 else:
-                    lines = raw.splitlines()
-                    if input_cut:
-                        lines = lines[:-1]
-                    paths.extend(item for item in lines if item.strip())
+                    lines = raw.splitlines(keepends=True)
+                    if input_cut and lines and not lines[-1].endswith(('\n', '\r')):
+                        lines = lines[:-1]  # only an unterminated last line may be a partial name
+                    paths.extend(item.rstrip('\r\n') for item in lines if item.strip())
         # ASCII JSON: a name Git stores in another encoding travels as an escape, never as a raw byte.
         print(json.dumps(resolve(args.repo, paths, input_cut), ensure_ascii=True, sort_keys=True))
         return 0

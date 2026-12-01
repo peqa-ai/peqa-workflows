@@ -419,6 +419,36 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
         body = self.payload([rooted], local_root='/tmp/mi  raíz')['payload']['comments'][0]['body']
         self.assertNotIn('/tmp/mi', body)
 
+    def test_both_transports_redact_the_local_root_before_any_formatting(self):
+        root = '/tmp/mi  raiz'
+        cited = self.finding(path='src/auth.py', line=13, evidence=f'Falla en {root}/src/auth.py.',
+                             standard={'file': 'a/CODING_STANDARDS.md', 'section': f'Rutas en {root}/src'})
+        result = self.payload([cited], local_root=root)
+        for text in (result['payload']['comments'][0]['body'], *result['orca_notes']):
+            self.assertNotIn('/tmp/mi', text)
+        self.assertEqual(result['local_path_hits'], [])
+
+    def test_local_path_hits_also_scan_orca_notes(self):
+        original = self.plan._format_inline_body
+        self.plan._format_inline_body = lambda finding, language='es': 'cuerpo sin rutas'
+        try:
+            result = self.payload([self.finding(path='src/auth.py', line=13, evidence='Ver /Users/ana/x.py')])
+        finally:
+            self.plan._format_inline_body = original
+        self.assertIn('/Users/ana/x.py', result['local_path_hits'])
+
+    def test_fence_is_computed_after_redacting_a_root_between_backticks(self):
+        section = 'Ver `/tmp/r/` y *nada*'  # removing the root joins two backticks into a run of two
+        result = self.payload([self.finding(path='src/auth.py', line=13,
+                                            standard={'file': 'a/CODING_STANDARDS.md', 'section': section})],
+                              local_root='/tmp/r')
+        rule = result['payload']['comments'][0]['body'].split('§ ', 1)[1].split('\n', 1)[0]
+        fence = rule[:len(rule) - len(rule.lstrip('`'))]
+        inner = rule[len(fence):len(rule) - len(fence)]
+        self.assertNotIn('/tmp/r', rule)
+        self.assertTrue(rule.endswith(fence))
+        self.assertNotIn(fence, inner, 'the fence is longer than any backtick run left after redaction')
+
     def test_hunk_content_that_looks_like_a_header_stays_content(self):
         diff = (
             'diff --git a/a.c b/a.c\n--- a/a.c\n+++ b/a.c\n'

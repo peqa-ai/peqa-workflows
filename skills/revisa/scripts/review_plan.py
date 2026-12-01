@@ -495,6 +495,22 @@ def _sanitize_local_root(text: str, local_root: str | None) -> str:
     return cleaned
 
 
+def _redact_finding(finding: dict, local_root: str | None) -> dict:
+    """A copy whose free text has the local root removed before any formatting.
+
+    Redacting first keeps the original spelling (double spaces, backticks) visible to the match,
+    so neither the whitespace folding of Orca notes nor the code-span fences can hide the root.
+    """
+    item = dict(finding)
+    for key in ('evidence', *FINDING_TEXT_FIELDS):
+        if isinstance(item.get(key), str):
+            item[key] = _sanitize_local_root(item[key], local_root)
+    if isinstance(item.get('standard'), dict):
+        item['standard'] = {key: _sanitize_local_root(value, local_root) if isinstance(value, str) else value
+                            for key, value in item['standard'].items()}
+    return item
+
+
 def _one_line(text: str) -> str:
     return re.sub(r'\s+', ' ', text).strip()
 
@@ -632,14 +648,15 @@ def build_pr_review_payload(
             if dedupe_key in seen_keys:
                 continue
             seen_keys.add(dedupe_key)
-            body = _sanitize_local_root(_format_inline_body(item, language), local_root)
+            redacted = _redact_finding(item, local_root)
+            body = _format_inline_body(redacted, language)
             inline_comments.append({
                 'path': path,
                 'line': line,
                 'side': 'RIGHT',
                 'body': body,
             })
-            note_text = _sanitize_local_root(_format_orca_note_text(item), local_root)
+            note_text = _format_orca_note_text(redacted)
             orca_notes.append(f'{path}:{line}:{note_text}')
         else:
             dedupe_key = (fid.strip(), path or '', line or 0)
@@ -663,6 +680,7 @@ def build_pr_review_payload(
         )
         bullets = []
         for item in out_of_diff:
+            item = _redact_finding(item, local_root)
             location = item.get('path') or ('sin ruta' if es else 'no path')
             if item.get('path') and item.get('line'):
                 location = f"{item['path']}:{item['line']}"
@@ -681,7 +699,7 @@ def build_pr_review_payload(
     if any(len(comment['body']) > MAX_GITHUB_BODY_CHARS for comment in inline_comments):
         raise PlanError('COMMENT_TOO_LARGE')
     local_path_hits = []
-    for text in [general_body] + [comment['body'] for comment in inline_comments]:
+    for text in [general_body] + [comment['body'] for comment in inline_comments] + orca_notes:
         for hit in LOCAL_PATH_RE.findall(text):
             if hit not in local_path_hits and len(local_path_hits) < 20:
                 local_path_hits.append(hit)

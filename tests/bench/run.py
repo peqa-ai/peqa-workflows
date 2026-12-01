@@ -189,9 +189,14 @@ def materialize_fixtures(work, layer):
     or a CLAUDE.md, is stored with the suffix in a layer: template, overlay or change. Only the
     layer's own files are renamed; other names that end in `.fixture`, and `.git`, are left alone.
     """
-    for source in sorted(Path(layer).rglob("*.fixture")):
-        copy = work / source.relative_to(layer)
-        copy.replace(copy.with_suffix(""))
+    # Same link policy as shutil.copytree, which copies what a directory symlink points to:
+    # walk through those links too. Only files are renamed; a directory named *.fixture is data.
+    layer = Path(layer)
+    for folder, _, names in os.walk(layer, followlinks=True):
+        for name in sorted(names):
+            if name.endswith(".fixture") and (Path(folder) / name).is_file():
+                copy = work / Path(folder).relative_to(layer) / name
+                copy.replace(copy.with_suffix(""))
 
 
 def prepare(run_dir, scenario):

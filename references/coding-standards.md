@@ -77,7 +77,8 @@ Para cada ruta devuelve los archivos que la rigen, del más general al más espe
 | `SUBMODULE_NOT_ROUTED`, `ROUTING_TABLE_MISSING` | La tabla de un repositorio con submódulos, en cualquier nivel, no tiene una fila exacta para un hijo directo, o falta. |
 | `ROUTE_TARGET_MISSING`, `ROUTE_TARGET_UNVERIFIED` | Una fila apunta a un archivo que no existe, o que está en un hijo ausente. |
 | `AGENTS_POINTER_MISSING` | Ni `AGENTS.md` ni `CLAUDE.md` de ese repositorio nombran `CODING_STANDARDS.md`. |
-| `GITMODULES_UNREADABLE`, `SUBMODULE_PATH_INVALID`, `truncated` no vacío | El mapa perdió cobertura: `.gitmodules` no se pudo leer o interpretar, o se cortó la entrada. `state` queda en `unknown`. |
+| `GITMODULES_UNREADABLE`, `SUBMODULE_PATH_INVALID`, `truncated` no vacío | El mapa perdió cobertura: `.gitmodules` no se pudo leer o interpretar (o supera 256 KiB), o se cortó la entrada de rutas (más de 4 MiB). `state` queda en `unknown`, y una ruta sin estándar lleva `SUBMODULE_MAP_INCOMPLETE` en `paths[].unknown` en lugar de `NO_STANDARDS`. |
+| `STANDARDS_FILE_TRUNCATED` | El archivo supera el tope de lectura de 256 KiB: solo sus líneas completas dentro del tope están en el mapa y las secciones y filas posteriores faltan. `state` queda en `unknown`. Léelo a mano o divídelo en archivos más pequeños enrutados desde la tabla. |
 | `PARENT_STANDARDS_NOT_READ` | `--repo` es un submódulo y su padre tiene estándar: sus reglas comunes también rigen y este mapa no las incluye. |
 
 Ejecútalo desde la raíz del conjunto, con las rutas relativas al padre: así cada ruta recibe las reglas comunes y las del hijo. Si el alcance elegido es solo un hijo y aparece `PARENT_STANDARDS_NOT_READ`, lee también el `CODING_STANDARDS.md` del padre, sin ampliar el alcance del cambio. El helper solo lee y no interpreta las reglas. Si falta Python, abre los archivos de las carpetas de cada ruta y la tabla del padre a mano.

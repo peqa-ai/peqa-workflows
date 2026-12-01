@@ -353,6 +353,50 @@ class ResolveTests(Fixture):
         self.assertIn('INPUT', output['truncated'])
         self.assertEqual(output['state'], 'unknown')
 
+    def test_a_cut_file_is_parsed_only_up_to_its_last_whole_line(self):
+        cap = 256 * 1024
+        heading = '# R\n' + 'x' * (cap - 7) + '\n## Reglas completas\n'  # the cut falls inside the heading
+        row = ('# R\n| `a/` | `a.md` | x | y |\n' + 'x' * (cap - 33) + '\n'
+               '| `b/` | `d.md` | x | y |\n')  # the cut falls after the second cell of the last row
+        for name, body in (('heading', heading), ('row', row)):
+            with self.subTest(name):
+                repo = self.repo(name, {'AGENTS.md': 'CODING_STANDARDS.md', 'CODING_STANDARDS.md': body,
+                                        'a.md': '# A\n', 'd.md': '# D\n'})
+                output = self.resolve(repo, 'b/x.py')
+                record = output['files'][0]
+                self.assertEqual([item['title'] for item in record['sections']], ['R'])
+                self.assertNotIn('d.md', [route['standard'] for route in record['routing']])
+                self.assertEqual(self.by_path(output)['b/x.py']['standards'], ['CODING_STANDARDS.md'])
+                self.assertEqual(output['state'], 'unknown')
+
+    def test_cut_is_measured_on_bytes_not_on_reencoded_text(self):
+        latin = b'# Reglas\n' + b'- caf\xe9\n' * 20000  # about 140 KB, each 0xE9 becomes U+FFFD
+        edge = b'# R\n' + b'x' * (256 * 1024 - 5) + b'\xff'  # exactly at the cap, ending in an invalid byte
+        for name, body in (('latin', latin), ('edge', edge)):
+            with self.subTest(name):
+                repo = self.repo(name, {'AGENTS.md': 'CODING_STANDARDS.md'})
+                (repo / 'CODING_STANDARDS.md').write_bytes(body)
+                output = self.resolve(repo, 'a.py')
+                self.assertNotIn('STANDARDS_FILE_TRUNCATED', self.codes(output))
+                self.assertEqual(output['state'], 'applies')
+
+    def test_a_lost_submodule_map_never_says_no_standards_for_a_path(self):
+        manifest = '[submodule "pad"]\n\tpath = pad\n' + '#' * (256 * 1024) + '\n[submodule "x"]\n\tpath = x\n'
+        cut = self.repo('cut', {'.gitmodules': manifest})
+        entry = self.by_path(self.resolve(cut, 'x/a.py'))['x/a.py']
+        self.assertEqual(entry['unknown'], 'SUBMODULE_MAP_INCOMPLETE')
+
+    def test_a_cut_line_input_keeps_a_last_line_that_ended_inside_the_cap(self):
+        repo = self.repo('solo', {'AGENTS.md': 'CODING_STANDARDS.md', 'src/CODING_STANDARDS.md': '# S\n'})
+        cap = 4 * 1024 * 1024
+        data = ' ' * (cap - 10) + '\nsrc/a.py\n' + 'z'
+        code, output = self.run_helper(repo, '--paths-from', '-', stdin=data)
+        self.assertEqual(code, 0)
+        self.assertEqual([entry['path'] for entry in output['paths']], ['src/a.py'])
+        self.assertIn('INPUT', output['truncated'])
+        code, output = self.run_helper(repo, '--paths-from', '-', stdin=' ' * (cap - 6) + '\nsrc/a.py')
+        self.assertEqual(output['paths'], [], 'an unterminated last line past the cap may be a partial name')
+
     def test_outside_a_repository_is_a_fixed_error(self):
         plain = self.root / 'plain'
         plain.mkdir()
