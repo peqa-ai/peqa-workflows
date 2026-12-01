@@ -22,7 +22,17 @@ python3 "$REVIEW_BUDGET_SCRIPT" finish --repo "$REVIEW_REPO" --pr-url "$REVIEW_P
 
 ## Pasadas extra
 
-A partir de la cuarta, `reserve` exige `--reason` (qué arreglos o hallazgos comprueba) y `--requested-by` (la persona que la pidió, o el padre si la decidió él). Sin ambos devuelve `EXTRA_PASS_REASON_REQUIRED` y no consume nada. Con ambos admite la pasada, guarda `extra`, `reason` y `requested_by` en el registro y devuelve `label` (`CR 4/3+`), `extra: true` y la advertencia `BEYOND_RECOMMENDED_PASSES`, también impresa en stderr. Dentro de la guía, `label` es `CR n/3` y los dos campos son opcionales. `verify` y `claim` aceptan la pasada extra y repiten `extra` y `label`; `inspect` informa `extra_used`. Lleva la advertencia y el motivo al consolidado.
+A partir de la cuarta, `reserve` exige `--reason` (qué arreglos o hallazgos comprueba) y `--requested-by` (la persona que la pidió, o el padre si la decidió él). Sin ambos devuelve `EXTRA_PASS_REASON_REQUIRED` y no consume nada. Con ambos admite la pasada, guarda `extra`, `reason` y `requested_by` en el registro y devuelve `label` (`CR 4/3+`), `extra: true` y la advertencia `BEYOND_RECOMMENDED_PASSES`, también impresa en stderr como `WARNING BEYOND_RECOMMENDED_PASSES: …`. Dentro de la guía, `label` es `CR n/3` y los dos campos son opcionales. `inspect` informa `extra_used`.
+
+`verify` y `claim` admiten una reserva más allá de la tercera solo si el registro guarda `extra`, `reason` y `requested_by`, y la devuelven con `label`, motivo y solicitante; si no, responden `EXTRA_PASS_REASON_REQUIRED` sin admitirla. Así queda cubierta la reserva ordinaria que `attach` o `migrate` desplazan más allá de tres. Para documentar esa decisión sin consumir otra pasada, antes del despacho:
+
+```sh
+python3 "$REVIEW_BUDGET_SCRIPT" justify --repo "$REVIEW_REPO" --pr-url "$REVIEW_PR_URL" --token "$REVIEW_TOKEN" --reason "$REVIEW_REASON" --requested-by "$REVIEW_REQUESTED_BY"
+```
+
+`justify` solo acepta una reserva pendiente, sin despacho y más allá de la guía. Si decides no hacer esa pasada, ciérrala con `finish --status cancelled`; su consumo se conserva.
+
+El consolidado se contrasta con este registro: `review_checks.py` exige que `trace.cr` nombre la última pasada con su ordinal y su marca (`CR 4/3+`) y el render añade el motivo y el solicitante de cada pasada extra. Ver [informe consolidado](report.md).
 
 La inicialización requiere un conteo anterior verificado; puede superar tres si el historial lo prueba. Usa cero únicamente si sabes que todavía no se inició ninguna revisión de ese cambio. Los estados `failed` y `cancelled` conservan el consumo de la reserva.
 

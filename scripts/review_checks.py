@@ -20,9 +20,12 @@ with standard needs the standards criterion, and an open material one makes
 that criterion not_met. tests contains
 {command, cwd: relative path, status, evidence}. security has string lists
 standards/controls/limitations. trace has models: string list, route: string,
-cr: string list, plus optional metadata keys (pr_url, base, head,
+cr: string list, plus optional metadata keys (pr_url, budget_id, base, head,
 requested_model, effective_model, requested_effort, effective_effort,
-session_model, fallback). requester is a caller-confirmed name or null, never
+session_model, fallback). When pr_url or budget_id (a change-* label) has a
+review ledger in this repository, cr must name its latest pass with the same
+ordinal and guide marker (CR n/3, or CR n/3+ beyond the guide), and render
+adds each extra pass's reason and requester from the ledger. requester is a caller-confirmed name or null, never
 inferred. Use `template` to obtain a complete incomplete-review document with
 live scope.
 
@@ -80,12 +83,27 @@ FINDING_OPTIONAL = {'severity', 'path', 'line', 'conditions', 'impact',
                     'minimal_fix', 'visible_flow', 'adjudication', 'security_exploitable',
                     'standard'}
 TRACE_REQUIRED = {'models', 'route', 'cr'}
-TRACE_OPTIONAL = {'pr_url', 'base', 'head', 'requested_model', 'effective_model',
+TRACE_OPTIONAL = {'pr_url', 'budget_id', 'base', 'head', 'requested_model', 'effective_model',
                   'requested_effort', 'effective_effort', 'session_model', 'fallback'}
 EXCLUSIONS = ['ignored_files', 'external_repositories']
 SHA = re.compile(r'(?:[a-f0-9]{40}|[a-f0-9]{64})\Z')
 NOFOLLOW = os.O_NOFOLLOW
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW
+
+
+BUDGET_SCRIPT = Path(__file__).resolve().parents[1] / 'skills/revisa/scripts/review_budget.py'
+_budget_module = None
+
+
+def _budget():
+    global _budget_module
+    if _budget_module is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('peqa_review_budget', BUDGET_SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _budget_module = module
+    return _budget_module
 
 
 class CheckError(Exception):
@@ -551,6 +569,77 @@ def _bounded_json(value):
         return False
 
 
+def _budget_history(trace, repo):
+    """(identity names, ledger entry) for the reviewed PR or change, read-only; None when unrecorded.
+
+    An unparseable pr_url is display-only and has no ledger to contrast; a ledger that exists
+    but cannot be read is an error, never a skipped check."""
+    value = trace.get('pr_url') or trace.get('budget_id')
+    if not value:
+        return None
+    budget = _budget()
+    try:
+        identity, canonical, _ = budget.requested_identity(value)
+    except budget.BudgetError:
+        if trace.get('pr_url'):
+            return None
+        raise CheckError('TRACE_INVALID')
+    try:
+        data = budget.history(repo, value)
+    except (budget.BudgetError, budget.GitPathError, OSError, ValueError, TypeError, KeyError,
+            AttributeError, RecursionError, subprocess.TimeoutExpired):
+        raise CheckError('BUDGET_LEDGER_UNREADABLE') from None
+    if data is None:
+        return None
+    names = {value, canonical or value, data.get('identity') or value}
+    return names, data
+
+
+def _budget_mismatch(trace, history):
+    """True when cr omits or contradicts the ledger's latest pass for this PR or change."""
+    names, data = history
+    budget = _budget()
+    used = len(data['passes'])
+    def names_this_change(entry):
+        if any(name and name in entry for name in names):
+            return True
+        for url in re.findall(r'https://[^\s:]+(?::[0-9]+)?/[^\s]+?/pull/[0-9]+/?', entry):
+            try:
+                if budget.pr_identity(url)[0] == data.get('identity'):
+                    return True
+            except budget.BudgetError:
+                continue
+        return False
+    marked = [entry for entry in trace['cr'] if names_this_change(entry)]
+    if not marked:
+        marked = [entry for entry in trace['cr'] if not re.search(r'https://|\bchange-[a-z0-9]', entry)]
+    labels = [(int(number), plus == '+') for entry in marked
+              for number, plus in re.findall(r'\bCR ([1-9][0-9]{0,3})/' + str(budget.LIMIT) + r'(\+?)(?![0-9])', entry)]
+    if not labels:
+        return used > 0
+    if max(number for number, _ in labels) != used:
+        return True
+    return any(plus != (number > budget.LIMIT) for number, plus in labels)
+
+
+def _extra_passes_text(history, es):
+    if not history:
+        return ''
+    budget = _budget()
+    parts = []
+    for number, item in enumerate(history[1]['passes'], 1):
+        if number <= budget.LIMIT:
+            continue
+        reason = item.get('reason') or ('sin motivo registrado' if es else 'no recorded reason')
+        requester = item.get('requested_by') or ('sin solicitante registrado' if es else 'no recorded requester')
+        parts.append(_escape(budget.label(number)) + (' supera la guía de ' if es else ' exceeds the guide of ') +
+                     str(budget.LIMIT) + ('; motivo: ' if es else '; reason: ') + _escape(reason) +
+                     ('; solicitada por: ' if es else '; requested by: ') + _escape(requester))
+    if not parts:
+        return ''
+    return ' (' + ('pasada extra según el registro: ' if es else 'extra pass per the ledger: ') + ' · '.join(parts) + ')'
+
+
 def validate_report(report, repo):
     """Validate data and fresh scope only, never attest to supplied evidence."""
     errors = []
@@ -636,6 +725,13 @@ def validate_report(report, repo):
             not _strings(trace['models'], nonempty=True) or not _text(trace['route']) or not _strings(trace['cr']) or
             any(key in trace and trace[key] is not None and not _text(trace[key]) for key in TRACE_OPTIONAL)):
         error('TRACE_INVALID')
+    else:
+        try:
+            history = _budget_history(trace, repo)
+            if history and _budget_mismatch(trace, history):
+                error('CR_LEDGER_MISMATCH')
+        except CheckError as exc:
+            error(str(exc))
     # Fresh state is always derived from the explicit argument, never report paths.
     try:
         current = snapshot(repo)
@@ -842,6 +938,7 @@ def render_report(report, repo, language=None, local_root=None):
     elif head_ref:
         rev_text = ' (HEAD ' + _code(head_ref) + ')'
     cr_text = ', '.join(_escape(value) for value in trace['cr']) if trace['cr'] else ('No registrado' if es else 'Not recorded')
+    cr_text += _extra_passes_text(_budget_history(trace, repo), es)
     lines = ['# ' + ('Review consolidado: ' if es else 'Consolidated review: ') + names[report['recommendation']],
              '', attribution, '',
              '**' + ('Mínimos del cambio' if es else 'Change minimums') + ':** ' + states[report['minimums']],

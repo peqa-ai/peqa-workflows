@@ -14,6 +14,8 @@ from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/review_checks.py'
+BUDGET = Path(__file__).resolve().parents[1] / 'skills/revisa/scripts/review_budget.py'
+PR_URL = 'https://github.com/team/project/pull/42'
 
 
 class ReviewChecksTests(unittest.TestCase):
@@ -668,15 +670,66 @@ class ReviewChecksTests(unittest.TestCase):
         self.assertIn('**Budget:** change\\-fixture: CR 1/3', rendered)
         self.assertIn('(HEAD `' + local['scope']['repositories'][0]['head'] + '`)', rendered)
 
-    def test_extra_pass_beyond_the_guide_can_back_a_suggested_approval(self):
+    def budget(self, action, identity, *args, ok=True):
+        flag = '--pr-url' if identity.startswith('https://') else '--id'
+        result = subprocess.run([sys.executable, str(BUDGET), action, '--repo', str(self.repo), flag, identity, *args],
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0 if ok else 2, result.stdout)
+        return json.loads(result.stdout)
+
+    def extra_pass_report(self):
+        """A PR whose ledger holds CR 4/3+ with its reason and requester."""
+        self.budget('init', PR_URL, '--prior-used', '3')
+        self.budget('reserve', PR_URL, '--head', 'a' * 40, '--reason', 'Verificar R2 tras CR 3/3',
+                    '--requested-by', 'Persona Fixture')
         report = self.report()
-        report['trace']['cr'] = ['change-fixture: CR 4/3+ (extra, solicitada por Fixture: verificar R2)']
+        report['trace']['pr_url'] = PR_URL
         report['reason'] = 'La pasada extra CR 4/3+ verificó los arreglos de CR 3/3; supera la guía de tres.'
+        return report
+
+    def test_extra_pass_beyond_the_guide_can_back_a_suggested_approval(self):
+        report = self.extra_pass_report()
+        report['trace']['cr'] = [PR_URL + ': CR 4/3+ (deep)']
         self.assertEqual(self.validate(report), {'valid': True, 'errors': []})
         rendered = self.cli('render', '--language', 'es', report=report).stdout
         self.assertIn('# Review consolidado: Aprobación sugerida', rendered)
-        self.assertIn('**Presupuesto:** change\\-fixture: CR 4/3\\+', rendered)
+        budget_line = next(line for line in rendered.splitlines() if line.startswith('**Presupuesto:**'))
+        self.assertIn('CR 4/3\\+ supera la guía de 3; motivo: Verificar R2 tras CR 3/3; solicitada por: Persona Fixture',
+                      budget_line)
+        english = self.cli('render', '--language', 'en', report=report).stdout
+        self.assertIn('extra pass per the ledger: CR 4/3\\+ exceeds the guide of 3; reason: Verificar R2', english)
 
+    def test_consolidated_budget_must_match_the_ledger(self):
+        report = self.extra_pass_report()
+        for cr in ([], [PR_URL + ': CR 3/3'], [PR_URL + ': CR 4/3'], ['CR 4/3+ sin URL', 'CR 3/3+'],
+                   [PR_URL + ': CR 5/3+'], ['https://github.com/other/repo/pull/1: CR 4/3+']):
+            report['trace']['cr'] = cr
+            with self.subTest(cr=cr):
+                self.assertIn('CR_LEDGER_MISMATCH', self.validate(report, ok=False)['errors'])
+                self.cli('render', '--language', 'es', report=report, ok=False)
+        report['trace']['cr'] = ['CR 4/3+']
+        self.assertTrue(self.validate(report)['valid'])
+        report['trace']['cr'] = ['https://GITHUB.com/Team/Project/pull/42/: CR 4/3+', 'https://github.com/other/repo/pull/1: CR 1/3']
+        self.assertTrue(self.validate(report)['valid'])
+
+    def test_local_change_ledger_is_contrasted_through_budget_id(self):
+        self.budget('init', 'change-local', '--prior-used', '0')
+        self.budget('reserve', 'change-local', '--head', 'a' * 40)
+        report = self.report()
+        report['trace'].update(budget_id='change-local', cr=['change-local: CR 1/3'])
+        self.assertTrue(self.validate(report)['valid'])
+        report['trace']['cr'] = ['change-local: CR 2/3']
+        self.assertIn('CR_LEDGER_MISMATCH', self.validate(report, ok=False)['errors'])
+        report['trace'].update(budget_id='not-a-change', cr=['CR 1/3'])
+        self.assertIn('TRACE_INVALID', self.validate(report, ok=False)['errors'])
+        report['trace'].update(budget_id='change-unrecorded', cr=[])
+        self.assertTrue(self.validate(report)['valid'])
+
+    def test_unreadable_ledger_is_an_error_not_a_skipped_check(self):
+        report = self.extra_pass_report()
+        report['trace']['cr'] = [PR_URL + ': CR 4/3+']
+        (self.repo / '.git/peqa/reviews/budget.json').write_text('{"schema": 2}')
+        self.assertIn('BUDGET_LEDGER_UNREADABLE', self.validate(report, ok=False)['errors'])
 
 if __name__ == '__main__':
     unittest.main()

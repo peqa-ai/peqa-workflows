@@ -67,7 +67,7 @@ Lanza cada pasada como un worker nuevo en el checkout revisado, `$REVIEW_REPO`, 
   --spec-file "$REVIEW_PROMPT" --json
 ```
 
-`$REVIEW_PROMPT` vive fuera del código revisado. Omite `--effort` si el agente o la versión de Orca no admiten ese parámetro según `skills get orchestration`; `--effort` solo vale junto a `--model`. Un `worker-start` iniciado consume la pasada aunque falle después. Si su recibo trae `failedStage`, no lo repitas: sigue la recuperación de esa guía y reserva otra pasada (extra con motivo si supera la guía de tres) para la ruta del cliente del padre.
+`$REVIEW_PROMPT` vive fuera del código revisado. Omite `--effort` si el agente o la versión de Orca no admiten ese parámetro según `skills get orchestration`; `--effort` solo vale junto a `--model`. Un `worker-start` iniciado consume la pasada aunque falle después. Si su recibo trae `failedStage`, no lo repitas: sigue la recuperación de esa guía y reserva otra pasada para la ruta del cliente del padre; si eso supera la guía de tres, aplica antes la decisión de [pasada extra](budget.md#pasadas-extra).
 
 Orca no limita al worker a solo lectura, así que el brief lo prohíbe: no edita, no hace commit ni push, no publica comentarios ni revisiones en GitHub y no inicia workers ni subagentes. Antes de lanzarlo, el padre anota HEAD y `git status --porcelain` del checkout y de sus submódulos, y no edita mientras el revisor trabaja. Si ejecuta pruebas que el revisor pide, anota los archivos que esas ejecuciones generan. Al recibir `worker_done` repite la comprobación. Si algo cambió y no viene de esas ejecuciones, la pasada no vale como revisión independiente: informa qué cambió, consérvalo sin restaurarlo por tu cuenta y decide con el usuario.
 

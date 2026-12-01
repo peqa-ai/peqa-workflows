@@ -170,22 +170,51 @@ def result(path, data):
     return {'ledger': str(path), 'identity': data.get('identity') if data else None, 'pr_url': data.get('pr_url') if data else None, 'initialized': data is not None, 'used': used, 'remaining': max(0, LIMIT - used), 'limit': LIMIT, 'over_budget': used > LIMIT, 'extra_used': max(0, used - LIMIT), 'passes': data['passes'] if data else []}
 
 
+def extra_warning(number):
+    return (f'{label(number)}: this pass exceeds the recommended {LIMIT} passes per PR. '
+            'It is recorded as extra with its reason and requester; the consolidated report must say so.')
+
+
+def position(data, review):
+    return next(n for n, item in enumerate(data['passes'], 1) if item is review)
+
+
+def documented(review):
+    """An extra pass is admissible only with its decision persisted in the ledger."""
+    return review.get('extra') is True and bool(review.get('reason')) and bool(review.get('requested_by'))
+
+
+def pending(data, token, head):
+    """The reservation verify and claim may admit. Beyond the guide it must be a documented extra:
+    attach and migrate can move an ordinary reservation past three."""
+    review = next((p for p in data['passes'] if p['token'] == token), None)
+    if review is None:
+        raise BudgetError('UNKNOWN_RESERVATION')
+    if review.get('status') != 'reserved':
+        raise BudgetError('RESERVATION_NOT_PENDING')
+    if review.get('dispatch_claimed_at'):
+        raise BudgetError('RESERVATION_ALREADY_DISPATCHED')
+    if not head or review.get('head') != head:
+        raise BudgetError('RESERVATION_HEAD_MISMATCH')
+    if position(data, review) > LIMIT and not documented(review):
+        raise BudgetError('EXTRA_PASS_REASON_REQUIRED')
+    return review
+
+
 def admission(data, review):
     """Receipt for verify and claim. Extra passes say so; others keep the original shape."""
     out = {'valid': True, 'identity': data['identity'], 'used': len(data['passes']), 'limit': LIMIT}
     if review.get('depth'):
         out['depth'] = review['depth']
-    number = data['passes'].index(review) + 1
+    number = position(data, review)
     if number > LIMIT:
-        out.update(extra=True, label=label(number))
+        out.update(extra=True, label=label(number), reason=review['reason'], requested_by=review['requested_by'])
     return out
 
 
-def verify(args, requested, number):
-    """Inspect an existing reservation without creating, reserving or refunding state."""
-    if not args.token or not args.head:
-        raise BudgetError('TOKEN_AND_HEAD_REQUIRED')
-    root = Path(args.repo).resolve()
+def read_only_database(repo):
+    """Read the shared ledger without creating directories or files; None when nothing is recorded."""
+    root = Path(repo).resolve()
     check_git_marker(root)
     environment = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
     environment.update(GIT_OPTIONAL_LOCKS='0', GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
@@ -214,11 +243,45 @@ def verify(args, requested, number):
                 raise BudgetError('LEDGER_TOO_LARGE')
             database = json.loads(raw)
     except FileNotFoundError:
-        raise BudgetError('LEDGER_UNINITIALIZED') from None
+        return None
     finally:
         os.close(fd)
     if not isinstance(database, dict) or database.get('schema') != 1 or not isinstance(database.get('entries'), dict):
         raise BudgetError('LEDGER_INVALID')
+    return database
+
+
+def requested_identity(value):
+    """Ledger identity for a PR web URL or a change-* label."""
+    if value.startswith('https://'):
+        return pr_identity(value)
+    if not CHANGE_ID.fullmatch(value):
+        raise BudgetError('PR_URL_REQUIRED_OR_CHANGE_ID')
+    return value, None, None
+
+
+def history(repo, value):
+    """Read-only passes recorded for a PR URL or change id, or None. Used by review_checks."""
+    requested, _, number = requested_identity(value)
+    database = read_only_database(repo)
+    if database is None:
+        return None
+    entries = database['entries']
+    if number and ('pr-' + number) in entries:
+        legacy, _ = resolve(entries, 'pr-' + number)
+        if not legacy.startswith('pr-url-'):
+            raise BudgetError('LEGACY_PR_ASSOCIATION_REQUIRED')
+    _, data = resolve(entries, requested)
+    return data
+
+
+def verify(args, requested, number):
+    """Inspect an existing reservation without creating, reserving or refunding state."""
+    if not args.token or not args.head:
+        raise BudgetError('TOKEN_AND_HEAD_REQUIRED')
+    database = read_only_database(args.repo)
+    if database is None:
+        raise BudgetError('LEDGER_UNINITIALIZED')
     entries = database['entries']
     if number and ('pr-' + number) in entries:
         legacy, _ = resolve(entries, 'pr-' + number)
@@ -227,16 +290,7 @@ def verify(args, requested, number):
     _, data = resolve(entries, requested)
     if data is None:
         raise BudgetError('LEDGER_UNINITIALIZED')
-    review = next((p for p in data['passes'] if p['token'] == args.token), None)
-    if review is None:
-        raise BudgetError('UNKNOWN_RESERVATION')
-    if review.get('status') != 'reserved':
-        raise BudgetError('RESERVATION_NOT_PENDING')
-    if review.get('dispatch_claimed_at'):
-        raise BudgetError('RESERVATION_ALREADY_DISPATCHED')
-    if review.get('head') != args.head:
-        raise BudgetError('RESERVATION_HEAD_MISMATCH')
-    return admission(data, review)
+    return admission(data, pending(data, args.token, args.head))
 
 
 def run(args):
@@ -306,15 +360,7 @@ def run(args):
         if data is None:
             raise BudgetError('LEDGER_UNINITIALIZED')
         if args.action == 'claim':
-            review = next((p for p in data['passes'] if p['token'] == args.token), None)
-            if review is None:
-                raise BudgetError('UNKNOWN_RESERVATION')
-            if review.get('status') != 'reserved':
-                raise BudgetError('RESERVATION_NOT_PENDING')
-            if review.get('dispatch_claimed_at'):
-                raise BudgetError('RESERVATION_ALREADY_DISPATCHED')
-            if not args.head or review.get('head') != args.head:
-                raise BudgetError('RESERVATION_HEAD_MISMATCH')
+            review = pending(data, args.token, args.head)
             review['dispatch_claimed_at'] = now()
             save(path, database)
             return admission(data, review)
@@ -351,9 +397,7 @@ def run(args):
             receipt = {**result(path, data), 'token': token, 'label': label(number), 'extra': extra}
             if extra:
                 receipt['warning'] = 'BEYOND_RECOMMENDED_PASSES'
-                receipt['warning_message'] = (f'{label(number)}: this pass exceeds the recommended {LIMIT} passes per PR. '
-                                              'It is recorded as extra with its reason and requester; '
-                                              'the consolidated report must say so.')
+                receipt['warning_message'] = extra_warning(number)
             if args.depth is not None:
                 receipt['depth'] = args.depth
             if model is not None:
@@ -361,6 +405,25 @@ def run(args):
             if effort is not None:
                 receipt['effort'] = effort
             return receipt
+        if args.action == 'justify':
+            # Documents the decision for a reservation that attach or migrate moved past the guide,
+            # without charging another pass. Only before dispatch.
+            review = next((p for p in data['passes'] if p['token'] == args.token), None)
+            if review is None:
+                raise BudgetError('UNKNOWN_RESERVATION')
+            if review.get('status') != 'reserved' or review.get('dispatch_claimed_at'):
+                raise BudgetError('RESERVATION_NOT_PENDING')
+            number = position(data, review)
+            if number <= LIMIT:
+                raise BudgetError('NOT_AN_EXTRA_PASS')
+            reason = _safe_label(args.reason, 'INVALID_REASON')
+            requested_by = _safe_label(args.requested_by, 'INVALID_REQUESTED_BY')
+            if reason is None or requested_by is None:
+                raise BudgetError('EXTRA_PASS_REASON_REQUIRED')
+            review.update(extra=True, reason=reason, requested_by=requested_by)
+            save(path, database)
+            return {**result(path, data), 'token': review['token'], 'label': label(number), 'extra': True,
+                    'warning': 'BEYOND_RECOMMENDED_PASSES', 'warning_message': extra_warning(number)}
         if args.action == 'finish':
             review = next((p for p in data['passes'] if p['token'] == args.token), None)
             if review is None:
@@ -390,7 +453,7 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['inspect', 'init', 'reserve', 'claim', 'finish', 'attach', 'migrate', 'verify'])
+    parser.add_argument('action', choices=['inspect', 'init', 'reserve', 'claim', 'finish', 'attach', 'migrate', 'verify', 'justify'])
     parser.add_argument('--repo', required=True)
     identity = parser.add_mutually_exclusive_group(required=True)
     identity.add_argument('--id', help='Stable local change label: change-feature')
@@ -400,7 +463,7 @@ def main():
     parser.add_argument('--depth', choices=DEPTHS, help='Review depth recorded on the pass: lite or deep')
     parser.add_argument('--model', help='Requested reviewer model recorded on the pass')
     parser.add_argument('--effort', help='Requested reviewer effort recorded on the pass')
-    parser.add_argument('--reason', help='Why this pass is needed; required beyond the recommended three')
+    parser.add_argument('--reason', help='Why this pass is needed; required beyond the recommended three (reserve, justify)')
     parser.add_argument('--requested-by', help='Who asked for the pass; required beyond the recommended three')
     parser.add_argument('--token')
     parser.add_argument('--status', choices=['completed', 'failed', 'cancelled'])
@@ -411,8 +474,8 @@ def main():
     try:
         output = run(args)
         print(json.dumps(output, ensure_ascii=False))
-        if output.get('warning_message'):
-            print('WARNING: ' + output['warning_message'], file=sys.stderr)
+        if output.get('warning'):
+            print('WARNING ' + output['warning'] + ': ' + output['warning_message'], file=sys.stderr)
     except (BudgetError, GitPathError, OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, subprocess.TimeoutExpired) as exc:
         error = str(exc) if isinstance(exc, (BudgetError, GitPathError)) else type(exc).__name__
         print(json.dumps({'error': error, 'limit': LIMIT}))

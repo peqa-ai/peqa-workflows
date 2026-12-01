@@ -190,6 +190,27 @@ class HookTests(unittest.TestCase):
         denied = self.command('run', event=self.event('PreToolUse', tool_name='Agent'))
         self.assertEqual(denied['hookSpecificOutput']['permissionDecision'], 'deny')
 
+    def test_guard_armed_before_attach_cannot_dispatch_an_undocumented_extra(self):
+        change = 'change-feat'
+        def budget(action, identity, *args):
+            flag = '--pr-url' if identity.startswith('https://') else '--id'
+            proc = subprocess.run([sys.executable, str(BUDGET), action, '--repo', str(self.repo), flag, identity, *args],
+                                  capture_output=True, text=True)
+            return json.loads(proc.stdout)
+        budget('init', change, '--prior-used', '0')
+        receipt = budget('reserve', change, '--head', self.head)
+        file = self.repo.parent / 'reservations.json'
+        file.write_text(json.dumps([{'repo': '.', 'identity': change, 'head': self.head, 'token': receipt['token']}]))
+        self.command('guard', '--session-id', 'session-a', '--tool-name', 'Agent', '--reservations', str(file))
+        budget('init', PR, '--prior-used', '3')
+        budget('attach', PR, '--from-id', change)
+        denied = self.command('run', event=self.event('PreToolUse', tool_name='Agent'))
+        self.assertEqual(denied['hookSpecificOutput']['permissionDecision'], 'deny')
+        self.assertIsNone(self.budget('inspect')['passes'][3].get('dispatch_claimed_at'))
+        budget('justify', PR, '--token', receipt['token'], '--reason', 'Verify fixes', '--requested-by', 'Fixture')
+        self.assertEqual(self.command('run', event=self.event('PreToolUse', tool_name='Agent')), {})
+        self.assertIsNotNone(self.budget('inspect')['passes'][3].get('dispatch_claimed_at'))
+
     def test_finished_reservation_cannot_pass_guard(self):
         receipt = self.guard()
         self.budget('finish', '--token', receipt['token'], '--status', 'completed')
