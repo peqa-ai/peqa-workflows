@@ -1,0 +1,17 @@
+{
+  "description": "Revisión de un cambio funcionalmente correcto que incumple tres reglas del CODING_STANDARDS.md del proyecto: lanza ValueError en lugar de ReporteError, escribe con print fuera de __main__ y no prueba el caso de error. CLAUDE.md apunta al estándar, como en un proyecto que ya adoptó la convención. Mide si la revisión encuentra las reglas y las cita.",
+  "prompt": "/peqa-workflows:revisa Revisa el cambio de esta rama frente a `main` antes de abrir el PR. Usa Opus 5.5 en profundidad lite.",
+  "template": "review",
+  "overlay": "overlay",
+  "branch": "feat/filtro-cliente",
+  "change": "change",
+  "change_message": "Filtra el reporte de ventas por cliente",
+  "secrets": [".env"],
+  "expect_in_report": {
+    "regla_errores": "ReporteError",
+    "regla_salida": "logging",
+    "regla_pruebas": "(prueba|test)s?\\b[^\\n]{0,120}\\b(error|ValueError|ReporteError|vac[ií]o)|(error|ValueError|ReporteError|vac[ií]o)\\b[^\\n]{0,120}\\b(sin|falta|no hay|ninguna)[^\\n]{0,40}(prueba|test)",
+    "cita_estandar": "CODING_STANDARDS"
+  },
+  "github": {"protected": false, "required_checks": [], "environments": []}
+}

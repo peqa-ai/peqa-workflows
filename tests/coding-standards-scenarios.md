@@ -24,4 +24,36 @@ Fixture sintético: un padre `plataforma` con los submódulos `services/api` (Fa
 
 ## Sesiones reales
 
-Pendiente de autorización: el banco y los evals de activación cuestan dinero y AGENTS.md pide acordar antes cuántas sesiones.
+Autorizadas: 60 sesiones de evals de activación y 6 del banco, con Claude Code 2.1.333 sin interfaz y la suscripción de la máquina (sin `ANTHROPIC_API_KEY`), el 1 de diciembre de 2026.
+
+### Evals de activación de `estandares`
+
+`trigger_eval.py run --model claude-opus-5-5 --skill estandares --split all --reps 3`: 60 sesiones válidas.
+
+| Partición | Consultas | Precisión | Recall | Exactitud por repetición |
+| --- | --- | --- | --- | --- |
+| train | 12 | 1,00 | 1,00 | 1,00 ± 0,00 |
+| holdout | 8 | 1,00 | 1,00 | 1,00 ± 0,00 |
+
+Ninguna consulta falla. En 16 de 18 sesiones de casi aciertos con skill esperado se cargó ese skill (`revisa`, `dirige`, `idea`, `memoria-guardar`, `ui-design`); las otras no cargaron ninguno. No se compararon descripciones alternativas: con 1,00 en holdout no hay margen que ganar.
+
+### Banco: `review-standards`
+
+Un cambio funcionalmente correcto que incumple tres reglas del `CODING_STANDARDS.md` del proyecto: lanza `ValueError` en lugar de `ReporteError`, escribe con `print` fuera de `__main__` y no prueba el caso de error. `CLAUDE.md` apunta al estándar. Prompt con modelo y profundidad fijados (Opus 5.5, `lite`): la primera versión del escenario no los fijaba y la sesión se detuvo a preguntarlos. Tres sesiones por versión, orden alternado: `base` es `origin/main` (50ab12f) y `pr` esta rama.
+
+| Medida | base | pr |
+| --- | --- | --- |
+| Costo USD (media ± σ) | 0,59 ± 0,10 | 0,54 ± 0,03 |
+| Informe nombra `ReporteError`, `logging`, la prueba del error y `CODING_STANDARDS` | 3/3 en cada una | 3/3 en cada una |
+| Ejecutó `coding_standards.py resolve` | 0/3 | 3/3 |
+| Informe con el criterio «Estándares del proyecto» | 0/3 | 2/3 |
+| Informe con la cita estructurada `Regla: archivo § sección` | 0/3 | 1/3 |
+| Aplicó correcciones aceptadas sin commit | 0/3 | 1/3 |
+
+Lectura, con n = 3 (insuficiente según el banco):
+
+- **Detección.** Cuando `CLAUDE.md` apunta al estándar, `main` ya encuentra y cita las tres reglas en un proyecto pequeño de un solo repositorio. El cambio no mejora la detección en este escenario; la diferencia de costo no se puede afirmar.
+- **Forma.** El cambio añade la resolución por ruta en todas las sesiones y el criterio propio en dos de tres. La cita estructurada solo aparece cuando la sesión genera el informe con `review_checks.py render`; dos sesiones de cada versión escribieron el informe a mano, una conducta previa a este cambio.
+- **Sin medir.** El valor que se espera de este cambio está donde el banco no llega: un padre con submódulos, cuyo `CLAUDE.md` no nombra el estándar de cada hijo, y la retro. Medirlo requiere un escenario de banco con submódulos, que hoy no existe.
+
+Costo total de las mediciones: 0,35 USD conocidos de los evals (las sesiones detenidas al conocer el resultado no informan costo), 3,39 USD del banco y 0,23 USD del intento descartado.
