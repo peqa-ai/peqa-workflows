@@ -660,6 +660,9 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
         self.assertEqual(self.hits([], summary='Ver /work/app/x.py', local_root='/work/app',
                                    allowed_paths=['/work/app/x.py', '/work/app']), ['/work/app/x.py'])
         self.assertEqual(self.hits([], summary='Sin rutas; ver src/x.py.'), [])
+        # The payload keeps at most MAX_HITS across all its texts.
+        many = [self.finding(id=f'F{n}', path='src/auth.py', line=13, evidence=f'Ver /tmp/x{n}') for n in range(30)]
+        self.assertEqual(len(self.hits(many, summary='Ver /tmp/resumen')), self.plan.local_paths.MAX_HITS)
 
     def test_cli_fails_closed_and_prints_the_hits_only_locally(self):
         with tempfile.TemporaryDirectory() as tmp:

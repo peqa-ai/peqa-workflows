@@ -19,17 +19,18 @@ How to use it:
    non-empty result means do not publish.
 
 Where a path starts. At the start of the text or after whitespace or one of
-`( [ { < " ' ` | = , ; : \\`, then optionally a run of Markdown emphasis markers
-(`_`, `*`) and then optionally `file://` (any case), a short option glued to the
-path (`-I`, `-L`) or a shell redirection (`>`, `>>`, `2>`, `&>`). Anything else
-before the slash means the slash continues something else: a URL path
-(github.com/demo/app), a relative path (src/app) or a word (c++/app,
-service_/pull). `>` alone is not a start, so `{repo}/x` never looks local.
+`( [ { < " ' ` | = , ; :`, then optionally a run of Markdown emphasis markers
+(`_`, `*`) and then optionally `file://` or `file://localhost` (any case), a
+short option glued to the path (`-I`, `-L`, or `\\-I` as Markdown escapes it) or
+a shell redirection (`>`, `>>`, `2>`, `&>`). A redirection also opens a path
+glued to the word before it (`x>/p`). Anything else before the slash means the
+slash continues something else: a URL path (github.com/demo/app), a relative
+path (src/app, src\\/app) or a word (c++/app, service_/pull).
 
-Remote URLs. Inside a whitespace-delimited token that carries a scheme other
-than `file://` (https://host/?next=/app/x), the root is part of the URL and is
-neither rewritten nor reported. The foreign prefixes below are still reported
-there.
+Remote URLs. From a scheme other than `file://` to the first whitespace or
+one of `) ] < > " ' ` |` (https://host/?next=/app/x), a root that lies wholly
+inside is part of the URL and is neither rewritten nor reported. The foreign
+prefixes below are still reported there.
 
 Where the root ends. At `/`, the end of the text, whitespace, one of
 `) ] } < > " ' ` | , ;`, or a run of `. : ! ? _ *` followed by one of those.
@@ -42,14 +43,19 @@ the option or the redirection keeps its shape. The root alone becomes `{repo}`,
 which Markdown shows as written.
 
 Spellings of the root. Its absolute and resolved forms after expanding `~`,
-the macOS form without `/private` (/tmp, /var, /etc), and its `~` form when it
+the form without `/private` where the system resolves both to one place
+(/tmp, /var and /etc on macOS), and its `~` form when it
 lies below the home directory. Whitespace inside the root matches any
 whitespace run, so line folding cannot hide it.
 
 Foreign local paths. A path start followed by /Users/, /home/, /private/,
 /tmp/, /var/folders/, /Volumes/ or ~/, and any absolute path after `file://`.
-A caller may allow a foreign path it cites on purpose by its exact spelling;
-the root is never allowed.
+A caller may allow a foreign path it cites on purpose by its exact spelling,
+which does not cover its descendants; the root is never allowed.
+
+Known limit. The final check reads the published text, so a validated relative
+path whose name holds an opener or a redirection followed by the root (a file
+named `docs/x >/app/y`) makes it fail closed rather than pass.
 """
 from __future__ import annotations
 
@@ -61,7 +67,7 @@ import re
 
 PLACEHOLDER = '{repo}'
 MAX_HITS = 20
-OPENERS = '([{<"\'`|=,;:\\'
+OPENERS = '([{<"\'`|=,;:'
 CLOSERS = ')]}<>"\'`|,;'
 TRAILING = '.:!?_*'
 FOREIGN_PREFIXES = ('Users', 'home', 'private', 'tmp', 'var/folders', 'Volumes')
@@ -70,16 +76,22 @@ MACOS_PRIVATE = ('/private/tmp', '/private/var', '/private/etc')
 _CLOSE_CLASS = '[\\s' + re.escape(CLOSERS) + ']'
 _NAME = '[^\\s' + re.escape(CLOSERS) + ']'
 _ANCHOR = '(?:^|(?<=[\\s' + re.escape(OPENERS) + ']))'
-_LEAD = (_ANCHOR + '(?P<emph>[_*]*)'
-         '(?P<kind>(?i:file)://|-[A-Za-z]|[0-9&]?>>?)?')
+_REDIRECT = '[0-9&]?>>?'
+# After a start: emphasis, then a file URI (empty or localhost authority), a short option (also as
+# Markdown escaped it, \-I) or a redirection. A redirection also opens a path glued to a word (x>/p).
+_LEAD = ('(?:' + _ANCHOR + '(?P<emph>[_*]*)'
+         '(?P<kind>(?i:file)://(?i:localhost)?|\\\\?-[A-Za-z]|' + _REDIRECT + ')?'
+         '|(?<=\\S)(?P<redir>' + _REDIRECT + '))')
 _END = '(?=$|/|' + _CLOSE_CLASS + '|[' + re.escape(TRAILING) + ']+(?:$|' + _CLOSE_CLASS + '))'
 _TOKEN = re.compile(_NAME + '*')
 _FOREIGN = re.compile(_LEAD + '(?P<path>(?:/(?:' + '|'.join(re.escape(p) for p in FOREIGN_PREFIXES) + ')/|~/)'
                       + _NAME + '*)')
-_FILE_URI = re.compile(_ANCHOR + '[_*]*(?i:file)://(?P<path>/' + _NAME + '*)')
+_FILE_URI = re.compile(_ANCHOR + '[_*]*(?i:file)://(?i:localhost)?(?P<path>/' + _NAME + '*)')
 _REMOTE_SCHEME = re.compile(r'(?i)(?<![A-Za-z0-9+.-])(?!file://)[a-z][a-z0-9+.-]*://')
-_TOKEN_END = re.compile(r'\s|$')
-_PATH_END = re.compile('$|/|' + _CLOSE_CLASS + '|[' + re.escape(TRAILING) + ']+(?:$|' + _CLOSE_CLASS + ')')
+# A remote URL ends at whitespace or where Markdown or prose closes it, not at the next link.
+_URL_END = re.compile('[\\s' + re.escape(')]<>"\'`|') + ']|$')
+# An allowed path ends like a name ends; a slash would continue it into a descendant.
+_ALLOWED_END = re.compile('$|' + _CLOSE_CLASS + '|[' + re.escape(TRAILING) + ']+(?:$|' + _CLOSE_CLASS + ')')
 
 
 def root_spellings(local_root: str | None) -> list[str]:
@@ -92,9 +104,12 @@ def root_spellings(local_root: str | None) -> list[str]:
         candidate = candidate.rstrip('/')
         if len(candidate) > 1:
             spellings.add(candidate)
-            for private in MACOS_PRIVATE:  # macOS resolves /tmp to /private/tmp; text may use either
-                if candidate == private or candidate.startswith(private + '/'):
-                    spellings.add(candidate[len('/private'):])
+            for private in MACOS_PRIVATE:
+                alias = candidate[len('/private'):]
+                # Only where the system makes them one place, as macOS does with /tmp and /private/tmp.
+                if (candidate == private or candidate.startswith(private + '/')) and \
+                        os.path.realpath(alias) == os.path.realpath(candidate):
+                    spellings.add(alias)
     home = os.path.realpath(os.path.expanduser('~')).rstrip('/'), os.path.expanduser('~').rstrip('/')
     for candidate in list(spellings):
         for prefix in home:
@@ -111,20 +126,19 @@ def plain_text(text: str) -> str:
 
 
 def _remote_spans(text: str) -> list[tuple[int, int]]:
-    """From each remote URL scheme to the end of its whitespace-delimited token, in order."""
+    """From each remote URL scheme to where that URL ends, in order; each character is read once."""
     spans = []
     for match in _REMOTE_SCHEME.finditer(text):
-        end = _TOKEN_END.search(text, match.end()).start()
         if spans and match.start() < spans[-1][1]:
-            spans[-1] = (spans[-1][0], max(end, spans[-1][1]))
-        else:
-            spans.append((match.start(), end))
+            continue  # a URL inside the query of another: already covered
+        spans.append((match.start(), _URL_END.search(text, match.end()).start()))
     return spans
 
 
-def _inside(spans, position):
-    index = bisect_right(spans, (position, float('inf'))) - 1
-    return index >= 0 and spans[index][0] < position < spans[index][1]
+def _inside(spans, start, end):
+    """True when start..end lies wholly inside one remote URL."""
+    index = bisect_right(spans, (start, float('inf'))) - 1
+    return index >= 0 and spans[index][0] < start and end <= spans[index][1]
 
 
 class LocalPaths:
@@ -148,7 +162,7 @@ class LocalPaths:
             return
         spans = _remote_spans(text)
         for match in self._root.finditer(text):
-            if not _inside(spans, match.start('root')):
+            if not _inside(spans, match.start('root'), match.end('root')):
                 yield match
 
     def redact(self, text: str) -> str:
@@ -157,9 +171,10 @@ class LocalPaths:
             return text
         parts, last = [], 0
         for match in self._roots(text):
-            lead = match.group('emph') + (match.group('kind') or '')
+            kind = match.group('kind') or match.group('redir') or ''
+            lead = (match.group('emph') or '') + kind
             if match.group('slash'):
-                lead += PLACEHOLDER + '/' if match.group('kind') else ''
+                lead += PLACEHOLDER + '/' if kind else ''
             else:
                 lead += PLACEHOLDER
             parts.append(text[last:match.start()] + lead)
@@ -169,7 +184,7 @@ class LocalPaths:
     def _allowed_at(self, text, position):
         """The allowed path written at position, ending where a path ends, or None."""
         for item in self.allowed:
-            if text.startswith(item, position) and _PATH_END.match(text, position + len(item)):
+            if text.startswith(item, position) and _ALLOWED_END.match(text, position + len(item)):
                 return item
         return None
 

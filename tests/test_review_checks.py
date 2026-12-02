@@ -387,7 +387,7 @@ class ReviewChecksTests(unittest.TestCase):
                                                                           '/Volumes/Otro/x.md']})
         for root in ('', '/'):
             empty = self.cli('render', '--language', 'es', '--local-root', root, report=report, ok=False)
-            self.assertEqual(json.loads(empty.stdout)['errors'], ['LOCAL_ROOT_INVALID'])
+            self.assertEqual((empty.stdout, json.loads(empty.stderr)['errors']), ('', ['LOCAL_ROOT_INVALID']))
         allowed = self.cli('render', '--language', 'es', '--local-root', str(self.repo),
                            '--allow-path', '/Users/ana/captura.png', '--allow-path', '/Volumes/Otro/x.md',
                            report=report).stdout

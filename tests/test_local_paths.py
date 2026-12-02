@@ -72,7 +72,14 @@ CASES = [
      'Ver https://example.org/login?next=/app/help y x', ['/app/x']),
     ('P5 enlace Markdown a una URL remota', '/app', '[ayuda](https://example.org/?n=/app/y)',
      '[ayuda](https://example.org/?n=/app/y)', []),
-    ('P8 alias de macOS sin /private', '/private/tmp/ck', 'Ver /tmp/ck/a.py', 'Ver a.py', ['/tmp/ck/a.py']),
+    ('Q1 redirección pegada a la palabra anterior', '/app', 'printf x>/app/out y>>/app/a',
+     'printf x>{repo}/out y>>{repo}/a', ['/app/out', '/app/a']),
+    ('Q2 separador citado dentro de una ruta relativa', '/app', 'cc src\\/app/norma.md',
+     'cc src\\/app/norma.md', []),
+    ('Q3 URI de archivo con autoridad localhost', '/app', 'Ver file://localhost/app/x',
+     'Ver file://localhost{repo}/x', ['/app/x']),
+    ('Q4 el destino del enlace siguiente no es parte de la URL', '/app',
+     '[a](https://example.org/)[b](/app/x)', '[a](https://example.org/)[b](x)', ['/app/x']),
     ('Fin de frase y delimitadores', '/work/app', 'Ver (/work/app), "/work/app" y `/work/app`.',
      'Ver ({repo}), "{repo}" y `{repo}`.', ['/work/app']),
 ]
@@ -153,6 +160,13 @@ class LocalPathTableTests(unittest.TestCase):
         self.assertEqual(self.checks._redact_root(local, self.paths.LocalPaths('/work/A&B')),
                          {'trace': {'pr_url': 'local.md'}})
 
+    def test_the_macos_alias_follows_the_system(self):
+        # P8 and Q7: /tmp/ck is the root only where the system makes it /private/tmp/ck.
+        paths = self.paths.LocalPaths('/private/tmp/ck')
+        same = os.path.realpath('/tmp/ck') == os.path.realpath('/private/tmp/ck')
+        self.assertEqual(paths.redact('Ver /tmp/ck/a.py'), 'Ver a.py' if same else 'Ver /tmp/ck/a.py')
+        self.assertEqual('/tmp/ck' in self.paths.root_spellings('/private/tmp/ck'), same)
+
     def test_root_spellings(self):
         spell = self.paths.root_spellings
         for root in (None, '', '/', '//'):
@@ -160,7 +174,6 @@ class LocalPathTableTests(unittest.TestCase):
         self.assertIn('/work/app', spell('/work/app/'))
         self.assertIn('~/proyecto', spell('~/proyecto'))
         self.assertIn(HOME + '/proyecto', spell('~/proyecto'))
-        self.assertIn('/tmp/ck', spell('/private/tmp/ck'))
         self.assertNotIn('~', spell(HOME), 'a bare ~ would match prose')
         self.assertEqual(spell('.'), spell(os.getcwd()))
 
@@ -174,11 +187,16 @@ class LocalPathTableTests(unittest.TestCase):
         self.assertEqual(paths.hits('Ver ![antes](/tmp/Revisión móvil/antes.png).'), [])
         self.assertEqual(paths.hits('Ver /tmp/Revisión móvil/antes.png.bak'), ['/tmp/Revisión'])
         self.assertEqual(paths.hits('Ver /tmp/Revisión'), ['/tmp/Revisión'])
+        # Q5: the exact path does not cover its descendants.
+        self.assertEqual(paths.hits('Ver /tmp/Revisión móvil/antes.png/x'), ['/tmp/Revisión'])
+        self.assertEqual(self.paths.LocalPaths(allowed=['/tmp/a']).hits('Ver /tmp/a, /tmp/a/b y /tmp/a.'),
+                         ['/tmp/a/b'])
 
     def test_file_uris_are_local_whatever_their_first_directory(self):
         # P2: the catalog does not limit a file:// URI; a remote URL with the same path is not local.
-        hits = self.paths.LocalPaths().hits('Ver file:///srv/data/x.json, https://example.org/srv/data y /srv/x')
-        self.assertEqual(hits, ['/srv/data/x.json'])
+        hits = self.paths.LocalPaths().hits('Ver file:///srv/data/x.json, https://example.org/srv/data, '
+                                            'file://localhost/srv/y y /srv/x')
+        self.assertEqual(hits, ['/srv/data/x.json', '/srv/y'])
 
     def test_the_placeholder_survives_markdown(self):
         # P10: <repo> would be read as an HTML tag and vanish from a comment or a note.
@@ -192,6 +210,8 @@ class LocalPathTableTests(unittest.TestCase):
         self.paths.LocalPaths('/app').hits('=/app/x' * 50000)
         self.paths.LocalPaths().hits('=/tmp/z' * 50000)
         self.paths.LocalPaths('/app').redact(('https://a/?q=' + '=/app/x' * 50 + ' ') * 1000)
+        nested = 'https://a/?' + 'u=https://b/' * 100000  # Q6: each URL end is searched once
+        self.paths.LocalPaths('/app').hits(nested)
         self.assertLess(time.monotonic() - start, 5)
 
     def test_hits_are_capped(self):

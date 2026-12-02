@@ -708,9 +708,14 @@ def build_pr_review_payload(
     if any(len(comment['body']) > MAX_GITHUB_BODY_CHARS for comment in inline_comments):
         raise PlanError('COMMENT_TOO_LARGE')
     # Fail closed: nothing is returned for publishing while a local path is still in it.
-    hits = []
+    hits, seen = [], set()
     for text in [general_body] + [comment['body'] for comment in inline_comments] + orca_notes:
-        hits.extend(hit for hit in paths.hits(text) if hit not in hits)
+        for hit in paths.hits(text):
+            if hit not in seen:
+                seen.add(hit)
+                hits.append(hit)
+        if len(hits) >= local_paths.MAX_HITS:
+            break  # more would not change the verdict
     if hits:
         raise UnredactedPathsError(hits[:local_paths.MAX_HITS])
 

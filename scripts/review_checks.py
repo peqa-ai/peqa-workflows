@@ -1139,6 +1139,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def main(argv=None):
+    args = None
     try:
         parser = _Parser(description=__doc__)
         parser.add_argument('action', choices=('snapshot', 'validate', 'render', 'template'))
@@ -1171,10 +1172,13 @@ def main(argv=None):
         print(json.dumps({'valid': False, 'errors': [str(exc)], 'local_path_hits': exc.hits}), file=sys.stderr)
         return 2
     except CheckError as exc:
-        print(json.dumps({'valid': False, 'errors': str(exc).split(',')}))
+        # The publishable render keeps stdout for checked Markdown only: a redirected body stays empty.
+        publishable = args is not None and args.action == 'render' and args.local_root is not None
+        print(json.dumps({'valid': False, 'errors': str(exc).split(',')}), file=sys.stderr if publishable else sys.stdout)
         return 2
     except (OSError, ValueError, TypeError, RecursionError):
-        print(json.dumps({'valid': False, 'errors': ['INPUT_INVALID']}))
+        publishable = args is not None and args.action == 'render' and args.local_root is not None
+        print(json.dumps({'valid': False, 'errors': ['INPUT_INVALID']}), file=sys.stderr if publishable else sys.stdout)
         return 2
 
 
