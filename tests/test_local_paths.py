@@ -98,6 +98,12 @@ CASES = [
      ['/app/docker.sock']),
     ('CR5 R7 comillas tipográficas de GLib', '/app', 'Failed to open file “/app/x.txt”: No such file',
      'Failed to open file “x.txt”: No such file', ['/app/x.txt']),
+    ('Raíz larga pegada a una palabra', '/Users/ana/mi repo', 'Ver x/Users/ana/mi repo/y', 'Ver x{repo}/y',
+     ['/Users/ana/mi repo/y']),
+    ('Raíz larga dentro de una URL remota, codificada', '/Users/ana/mi repo',
+     'https://e.org/?p=/Users/ana/mi%20repo/x', 'https://e.org/?p={repo}/x', ['/Users/ana/mi%20repo/x']),
+    ('Raíz larga tras un esquema desconocido', '/home/ana/repo', 'Ver unknown:/home/ana/repo/z y git@h:/home/ana/repo',
+     'Ver unknown:z y git@h:{repo}', ['/home/ana/repo/z', '/home/ana/repo']),
     ('Fin de frase y delimitadores', '/work/app', 'Ver (/work/app), "/work/app" y `/work/app`.',
      'Ver ({repo}), "{repo}" y `{repo}`.', ['/work/app']),
 ]
@@ -177,6 +183,19 @@ class LocalPathTableTests(unittest.TestCase):
         local = {'trace': {'pr_url': '/work/A&B/local.md'}}
         self.assertEqual(self.checks._redact_root(local, self.paths.LocalPaths('/work/A&B')),
                          {'trace': {'pr_url': 'local.md'}})
+
+    def test_a_long_root_is_removed_as_a_substring_except_in_a_pr_url(self):
+        # Option (c): below /Users, /home, /Volumes or the home directory, the root is personal. It is
+        # removed and checked wherever it appears, so a new way of writing a path cannot hide it.
+        paths = self.paths.LocalPaths('/home/ana/repo')
+        self.assertEqual(paths.redact('https://github.com/home/ana/pull/3'), 'https://github.com/home/ana/pull/3')
+        self.assertEqual(paths.hits('PR https://github.com/home/ana/pull/3'), [])
+        self.assertEqual(paths.redact('Hermano /home/ana/repoX/a'), 'Hermano {repo}X/a', 'the declared cost')
+        home = self.paths.LocalPaths(HOME + '/proyecto')
+        self.assertEqual(home.redact(f'x{HOME}/proyecto/a y x~/proyecto/b'), 'x{repo}/a y x{repo}/b')
+        self.assertEqual(home.hits(f'raro:{HOME}/proyecto'), [HOME + '/proyecto'])
+        # A short root keeps the start rule: /app inside a word is another path.
+        self.assertEqual(self.paths.LocalPaths('/app').redact('x/app/y'), 'x/app/y')
 
     def test_the_macos_alias_follows_the_system(self):
         # P8 and Q7: /tmp/ck is the root only where the system makes it /private/tmp/ck.

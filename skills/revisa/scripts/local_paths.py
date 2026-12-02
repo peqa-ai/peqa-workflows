@@ -56,6 +56,16 @@ the form without `/private` where the system resolves both to one place
 lies below the home directory. Whitespace inside the root matches any
 whitespace run, so line folding cannot hide it.
 
+Long roots. A root below /Users/, /home/, /Volumes/ or the home directory
+names a person. After the rules above, every remaining occurrence of it as a
+substring, anywhere in the text, becomes `{repo}`: its real, resolved and `~`
+forms and each one as written inside a URL (`%20` for a space). The only
+exception is a PR URL (https://host/owner/repo/pull/n). The detector reports any
+such occurrence, so a way of writing a path these rules do not know cannot hide
+a long root. The cost: a sibling directory that starts with the root's name
+(/home/ana/repoX) is rewritten too. A short root (/app, /work/app) keeps only the
+start rule, and its limits above stay.
+
 Foreign local paths. A path start followed by /Users/, /home/, /private/,
 /tmp/, /var/folders/, /Volumes/ or ~/, and any absolute path after a local URI.
 A caller may allow a foreign path it cites on purpose by its exact spelling,
@@ -74,6 +84,7 @@ from bisect import bisect_right
 import html
 import os
 import re
+from urllib.parse import quote
 
 
 PLACEHOLDER = '{repo}'
@@ -83,6 +94,11 @@ CLOSERS = ')]}<>"\'`|,;”’»'
 TRAILING = '.:!?_*'
 FOREIGN_PREFIXES = ('Users', 'home', 'private', 'tmp', 'var/folders', 'Volumes')
 MACOS_PRIVATE = ('/private/tmp', '/private/var', '/private/etc')
+# A root below these, or below the home directory, is long and personal: it is removed and checked
+# as a substring anywhere in the text, not only where a path starts.
+LONG_PREFIXES = ('/Users/', '/home/', '/Volumes/')
+# The validated PR URL is the only text a long root is never removed from.
+_PR_URL = re.compile(r'https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*/?')
 
 _CLOSE_CLASS = '[\\s' + re.escape(CLOSERS) + ']'
 _NAME = '[^\\s' + re.escape(CLOSERS) + ']'
@@ -139,6 +155,26 @@ def root_spellings(local_root: str | None) -> list[str]:
             if len(prefix) > 1 and candidate.startswith(prefix + '/'):  # a bare ~ would match prose
                 spellings.add('~' + candidate[len(prefix):])
     return sorted(spellings, key=len, reverse=True)
+
+
+def _is_long(spellings) -> bool:
+    homes = {os.path.expanduser('~').rstrip('/'), os.path.realpath(os.path.expanduser('~')).rstrip('/')}
+    return any(spelling.startswith(LONG_PREFIXES) or spelling.startswith('~/') or
+               any(len(home) > 1 and spelling.startswith(home + '/') for home in homes)
+               for spelling in spellings)
+
+
+def _pattern(spellings) -> str:
+    """The spellings as one alternation, longest first; whitespace in a root matches any whitespace run."""
+    return '|'.join(''.join('\\s+' if run.isspace() else re.escape(run) for run in re.findall(r'\s+|\S', spelling))
+                    for spelling in sorted(spellings, key=len, reverse=True))
+
+
+def _outside_pr_urls(text, matches):
+    spans = [match.span() for match in _PR_URL.finditer(text)]
+    for match in matches:
+        if not any(start <= match.start() < end for start, end in spans):
+            yield match
 
 
 def plain_text(text: str) -> str:
@@ -216,13 +252,14 @@ class LocalPaths:
         self.spellings = root_spellings(local_root)
         self.allowed = sorted({item for item in allowed or () if isinstance(item, str) and item},
                               key=len, reverse=True)
-        self._root = None
+        self._root = self._anywhere = None
         if self.spellings:
-            alternatives = '|'.join(''.join('\\s+' if run.isspace() else re.escape(run)
-                                            for run in re.findall(r'\s+|\S', spelling))
-                                    for spelling in self.spellings)
-            self._root = re.compile(_LEAD + '(?P<root>' + alternatives + ')'
+            self._root = re.compile(_LEAD + '(?P<root>' + _pattern(self.spellings) + ')'
                                     '(?:(?P<slash>/)(?=' + _NAME + ')|' + _END + ')')
+        if _is_long(self.spellings):
+            # Real, resolved and ~ forms, plus each as it is written inside a URL (%20 for a space).
+            forms = set(self.spellings) | {quote(spelling, safe='/~') for spelling in self.spellings}
+            self._anywhere = re.compile(_pattern(forms))
 
     def _roots(self, text):
         """The root matches that are local paths, not part of a remote URL."""
@@ -247,7 +284,15 @@ class LocalPaths:
                 lead += PLACEHOLDER
             parts.append(text[last:match.start()] + lead)
             last = match.end()
-        return ''.join(parts) + text[last:]
+        text = ''.join(parts) + text[last:]
+        if self._anywhere is not None:
+            # A long root is removed wherever it is: inside a URL, glued to a word, after a scheme.
+            parts, last = [], 0
+            for match in _outside_pr_urls(text, self._anywhere.finditer(text)):
+                parts.append(text[last:match.start()] + PLACEHOLDER)
+                last = match.end()
+            text = ''.join(parts) + text[last:]
+        return text
 
     def _allowed_at(self, text, position, lead):
         """The allowed path written at position, ending where that citation ends, or None.
@@ -294,6 +339,11 @@ class LocalPaths:
             # The root itself may hold whitespace; the rest of its path ends at the first one.
             if add((match.group('root') + _TOKEN.match(text, match.end('root')).group()).rstrip(TRAILING)):
                 return found
+        if self._anywhere is not None:
+            for match in _outside_pr_urls(text, self._anywhere.finditer(text)):
+                starts.add(match.start())
+                if add((match.group() + _TOKEN.match(text, match.end()).group()).rstrip(TRAILING)):
+                    return found
         for pattern in (_FOREIGN, _FILE_URI):
             for match in pattern.finditer(text):
                 position = match.start('path')
