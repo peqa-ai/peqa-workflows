@@ -364,7 +364,52 @@ class ReviewChecksTests(unittest.TestCase):
         escaped = re.sub(r'([\\`*_{}\[\]()#+.!|>-])', r'\\\\\1', root)
         self.assertNotIn(root, published)
         self.assertNotIn(escaped, published)
-        self.assertIn('§ ```Usa `` aquí```', published, 'the fence is computed after the root is gone')
+        self.assertIn('§ ``Usa `{repo}/` aquí``', published, 'the fence is computed after the root is gone')
+
+    def test_a_pr_url_that_is_not_a_url_is_free_text_and_redacted(self):
+        # M2: only a pr_url that SAFE_PR_URL accepts is left as it is; a root with & is found before escaping.
+        root = self.repo / 'A&B'  # never created: the root is only text to look for
+        report = self.report()
+        report['trace']['pr_url'] = f'{root}/local.md'
+        published = self.cli('render', '--language', 'es', '--local-root', str(root), report=report).stdout
+        scope = next(line for line in published.splitlines() if line.startswith('**Alcance:**'))
+        self.assertIn('local\\.md', scope)
+        self.assertNotIn('A&amp;B', published)
+
+    def test_publishable_render_fails_closed_on_a_local_path_left_in_it(self):
+        report = self.report()
+        report['reason'] = 'Captura en /Users/ana/captura.png; copia en _/Volumes/Otro/x.md_.'
+        failed = self.cli('render', '--language', 'es', '--local-root', str(self.repo), report=report, ok=False)
+        self.assertEqual(failed.returncode, 2)
+        self.assertEqual(failed.stdout, '', 'a body redirected to a file never holds the refused paths')
+        self.assertEqual(json.loads(failed.stderr), {'valid': False, 'errors': ['LOCAL_PATH_UNREDACTED'],
+                                                      'local_path_hits': ['/Users/ana/captura.png',
+                                                                          '/Volumes/Otro/x.md']})
+        for root in ('', '/'):
+            empty = self.cli('render', '--language', 'es', '--local-root', root, report=report, ok=False)
+            self.assertEqual((empty.stdout, json.loads(empty.stderr)['errors']), ('', ['LOCAL_ROOT_INVALID']))
+        # Q8: a bad argument of the same publishable render also leaves stdout empty; validate keeps stdout.
+        bad = self.cli('render', '--local-root', str(self.repo), '--language', 'fr', report=report, ok=False)
+        self.assertEqual((bad.stdout, json.loads(bad.stderr)['errors']), ('', ['ARGUMENTS_INVALID']))
+        plain = self.cli('validate', '--language', 'fr', report=report, ok=False)
+        self.assertEqual(json.loads(plain.stdout)['errors'], ['ARGUMENTS_INVALID'])
+        # R6 and CR5 R10: an abbreviated option or an unknown one before render still selects stderr;
+        # a value that reads "render" does not.
+        for args, channel in ((['render', '--repo', '.', '--local-r', '/app'], 'stderr'),
+                              (['validate', '--repo', 'render', '--local-root', '/app'], 'stdout'),
+                              (['--langauge', 'es', 'render', '--repo', '.', '--local-root', '/app'], 'stderr'),
+                              (['render', '--repo', '.', '--local', '/app', '--verbose'], 'stderr')):
+            result = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,
+                                    timeout=20, cwd=self.repo)
+            expected = ['ARGUMENTS_INVALID'] if args[0].startswith('--') or '--verbose' in args else ['REPORT_REQUIRED']
+            self.assertEqual(json.loads(getattr(result, channel))['errors'], expected, args)
+            self.assertEqual(getattr(result, 'stdout' if channel == 'stderr' else 'stderr'), '')
+        allowed = self.cli('render', '--language', 'es', '--local-root', str(self.repo),
+                           '--allow-path', '/Users/ana/captura.png', '--allow-path', '/Volumes/Otro/x.md',
+                           report=report).stdout
+        self.assertIn('/Users/ana/captura\\.png', allowed)
+        self.assertIn('Captura', self.cli('render', '--language', 'es', report=report).stdout,
+                      'the local copy, without --local-root, is not checked')
 
     def test_cited_heading_with_backtick_runs_renders_as_one_code_span(self):
         report = self.report()
@@ -791,7 +836,7 @@ class ReviewChecksTests(unittest.TestCase):
         published = self.cli('render', '--language', 'es', '--local-root', str(self.repo), report=report).stdout
         self.assertNotIn(str(self.repo), published)
         budget_line = next(line for line in published.splitlines() if line.startswith('**Presupuesto:**'))
-        self.assertIn('motivo: Verificar src/a&amp;b\\.py; solicitada por: Fixture en &lt;repo&gt;', budget_line)
+        self.assertIn('motivo: Verificar src/a&amp;b\\.py; solicitada por: Fixture en \\{repo\\}', budget_line)
         local = self.cli('render', '--language', 'es', report=report).stdout
         self.assertIn('Verificar', local)
 

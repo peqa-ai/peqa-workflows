@@ -331,6 +331,44 @@ class Mapper:
                 return path
         return None
 
+    def check_route(self, file, target):
+        """Report what is wrong with one routing row of file; the unknown code it implies, or None.
+
+        The same check runs for every row of every standards file that was read, and for the rows
+        that govern a queried path, so both see a lost map, an absent child or an unsafe target alike.
+        """
+        absent = self.absent_submodule(target)
+        if absent:
+            self.problem('ROUTE_TARGET_UNVERIFIED', file=file, target=target, submodule=absent)
+            return 'SUBMODULE_NOT_INITIALIZED'
+        if self.load(target):
+            return None
+        lost = self.lost_map(target)
+        if lost:
+            # Also for an unsafe target: the row's file and the lost map are what the caller can act on.
+            self.problem('ROUTE_TARGET_UNVERIFIED', file=file, target=target, submodule_map=lost)
+        if target in self.unsafe:
+            return 'STANDARDS_FILE_UNSAFE'
+        if lost:
+            return 'SUBMODULE_MAP_INCOMPLETE'
+        self.problem('ROUTE_TARGET_MISSING', file=file, target=target)
+        return None
+
+    def check_rows(self, checked):
+        """Check every row of each standards file read so far and not yet in checked.
+
+        A folder's file read while resolving one path has its other rows checked too, and so has a
+        routed file, although only folder files route the paths below them.
+        """
+        while True:
+            pending = [file for file, record in self.files.items() if record and file not in checked]
+            if not pending:
+                return
+            for file in pending:
+                checked.add(file)
+                for route in self.files[file]['routing']:
+                    self.check_route(file, route['standard'])
+
     def governing(self, relative, is_dir):
         """Standards files for one path, general first, and why some may be unknown.
 
@@ -368,23 +406,18 @@ class Mapper:
                 prefix = route['path']
                 if relative == prefix or relative.startswith(prefix + '/'):
                     target = route['standard']
-                    if self.absent_submodule(target):
+                    code = self.check_route(file, target)
+                    if code:
                         if not unknown:
-                            unknown, submodule = 'SUBMODULE_NOT_INITIALIZED', self.absent_submodule(target)
-                    elif self.load(target):
+                            unknown = code
+                            if code == 'SUBMODULE_NOT_INITIALIZED':
+                                submodule = self.absent_submodule(target)
+                    elif self.files.get(target):
                         if target in folder_files:
                             continue  # a folder's own file keeps its natural place
                         current = routed.get(target)
                         if current is None or depth(prefix) > current[0]:
                             routed[target] = (depth(prefix), current[1] if current else len(ranked) + len(routed))
-                    elif target in self.unsafe:
-                        unknown = unknown or 'STANDARDS_FILE_UNSAFE'
-                    elif self.lost_map(target):
-                        unknown = unknown or 'SUBMODULE_MAP_INCOMPLETE'
-                        self.problem('ROUTE_TARGET_UNVERIFIED', file=file, target=target,
-                                     submodule_map=self.lost_map(target))
-                    else:
-                        self.problem('ROUTE_TARGET_MISSING', file=file, target=target)
         ranked.extend((place[0], place[1], target) for target, place in routed.items())
         found = [file for _, _, file in sorted(ranked)]
         return found, unknown, submodule
@@ -415,19 +448,11 @@ def resolve(root, paths=None, input_cut=False):
             agent_text = ''.join(_read(root, _join(repo, name)) or '' for name in AGENT_FILES)
             if NAME not in agent_text:
                 mapper.problem('AGENTS_POINTER_MISSING', repository=item['path'])
+    checked = set()
+    mapper.check_rows(checked)
     for file in [file for file, record in list(mapper.files.items()) if record]:
         record = mapper.files[file]
         routed = {route['path'] for route in record['routing']}
-        for route in record['routing']:
-            if mapper.absent_submodule(route['standard']):
-                mapper.problem('ROUTE_TARGET_UNVERIFIED', file=file, target=route['standard'],
-                               submodule=mapper.absent_submodule(route['standard']))
-            elif not mapper.load(route['standard']):
-                if mapper.lost_map(route['standard']):
-                    mapper.problem('ROUTE_TARGET_UNVERIFIED', file=file, target=route['standard'],
-                                   submodule_map=mapper.lost_map(route['standard']))
-                else:
-                    mapper.problem('ROUTE_TARGET_MISSING', file=file, target=route['standard'])
         # A repository's own file routes each of its direct submodules by an exact row.
         if file != _join('' if record['repository'] == '.' else record['repository'], NAME):
             continue
@@ -477,6 +502,7 @@ def resolve(root, paths=None, input_cut=False):
                     and entry['repository'] != '.':
                 entry['note'] = 'REPOSITORY_WITHOUT_STANDARDS'
             result_paths.append(entry)
+        mapper.check_rows(checked)  # folder files the paths reached: all their rows, not only the matching ones
     files = [record for record in mapper.files.values() if record]
     # One verdict for the caller: unknown wins, because rules may exist that this map could not read.
     codes = {item['code'] for item in mapper.problems}
