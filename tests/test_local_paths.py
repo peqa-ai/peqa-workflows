@@ -86,6 +86,12 @@ CASES = [
      '[a](https://e.org/wiki/A_(b)?next=/app/help)', []),
     ('Q10 el comando siguiente no es parte de la URL', '/app', 'curl https://example.org/health;/app/bin/run',
      'curl https://example.org/health;bin/run', ['/app/bin/run']),
+    ('R2 conexión SQLite con ruta absoluta', '/app', 'Base en sqlite:////app/db.sqlite',
+     'Base en sqlite:///{repo}/db.sqlite', ['/app/db.sqlite']),
+    ('R2 enlace de editor a un archivo', '/app', 'Abrir vscode://file/app/x.py:3', 'Abrir vscode://file{repo}/x.py:3',
+     ['/app/x.py:3']),
+    ('R3 ; dentro del destino de un enlace', '/app', '[g](https://example.org/guide;v=1?next=/app/help)',
+     '[g](https://example.org/guide;v=1?next=/app/help)', []),
     ('Fin de frase y delimitadores', '/work/app', 'Ver (/work/app), "/work/app" y `/work/app`.',
      'Ver ({repo}), "{repo}" y `{repo}`.', ['/work/app']),
 ]
@@ -201,12 +207,22 @@ class LocalPathTableTests(unittest.TestCase):
         short = self.paths.LocalPaths(allowed=['/tmp/manual'])
         self.assertEqual(short.hits('Ver `/tmp/manual final.md` y "/tmp/manual final.md"'), ['/tmp/manual'])
         self.assertEqual(short.hits('Ver `/tmp/manual`, "/tmp/manual", (/tmp/manual) y _/tmp/manual_.'), [])
+        # R4: the citation opens before the word the path is glued to, or before a code span's padding.
+        self.assertEqual(short.hits('"--file=/tmp/manual final.md" y ` /tmp/manual final.md `'),
+                         ['/tmp/manual'])
+        self.assertEqual(short.hits('"--file=/tmp/manual" y ` /tmp/manual `'), [])
+        # R5: a link may carry a title after the allowed destination.
+        self.assertEqual(short.hits('[guía](/tmp/manual "Guía de prueba")'), [])
 
     def test_file_uris_are_local_whatever_their_first_directory(self):
         # P2: the catalog does not limit a file:// URI; a remote URL with the same path is not local.
         hits = self.paths.LocalPaths().hits('Ver file:///srv/data/x.json, https://example.org/srv/data, '
                                             'file://localhost/srv/y y /srv/x')
         self.assertEqual(hits, ['/srv/data/x.json', '/srv/y'])
+        # R2: other URIs that name a local file; a relative or in-memory database and a PR URL do not.
+        local = self.paths.LocalPaths().hits('sqlite:////srv/x.db, vscode://file/srv/y.py:3, sqlite:///rel.db, '
+                                            'sqlite:///:memory: y https://github.com/demo/app/pull/35')
+        self.assertEqual(local, ['/srv/x.db', '/srv/y.py:3'])
 
     def test_the_placeholder_survives_markdown(self):
         # P10: <repo> would be read as an HTML tag and vanish from a comment or a note.

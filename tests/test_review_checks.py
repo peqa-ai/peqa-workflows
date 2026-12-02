@@ -393,6 +393,13 @@ class ReviewChecksTests(unittest.TestCase):
         self.assertEqual((bad.stdout, json.loads(bad.stderr)['errors']), ('', ['ARGUMENTS_INVALID']))
         plain = self.cli('validate', '--language', 'fr', report=report, ok=False)
         self.assertEqual(json.loads(plain.stdout)['errors'], ['ARGUMENTS_INVALID'])
+        # R6: an abbreviated option still selects stderr; a value that reads "render" does not.
+        for args, channel in ((['render', '--repo', '.', '--local-r', '/app'], 'stderr'),
+                              (['validate', '--repo', 'render', '--local-root', '/app'], 'stdout')):
+            result = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,
+                                    timeout=20, cwd=self.repo)
+            self.assertEqual(json.loads(getattr(result, channel))['errors'], ['REPORT_REQUIRED'], args)
+            self.assertEqual(getattr(result, 'stdout' if channel == 'stderr' else 'stderr'), '')
         allowed = self.cli('render', '--language', 'es', '--local-root', str(self.repo),
                            '--allow-path', '/Users/ana/captura.png', '--allow-path', '/Volumes/Otro/x.md',
                            report=report).stdout

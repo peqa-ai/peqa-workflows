@@ -1138,11 +1138,29 @@ class _Parser(argparse.ArgumentParser):
         raise CheckError('ARGUMENTS_INVALID')
 
 
+def _publishable(argv):
+    """True for `render --local-root`, read before the real parse so its own errors also avoid stdout.
+
+    A lenient parser with the same options (no choices, abbreviations allowed) tells an action from an
+    option value (`--repo render`) and accepts `--local-r`. If even it fails, the words decide.
+    """
+    class Lenient(argparse.ArgumentParser):
+        def error(self, message):
+            raise ValueError(message)
+    lenient = Lenient(add_help=False)
+    lenient.add_argument('action', nargs='?')
+    for option in ('--repo', '--report', '--language', '--depth', '--local-root', '--allow-path'):
+        lenient.add_argument(option, action='append' if option == '--allow-path' else 'store')
+    try:
+        known, _ = lenient.parse_known_args(argv)
+        return known.action == 'render' and known.local_root is not None
+    except (ValueError, TypeError):
+        return 'render' in argv and any(item.startswith('--local-r') for item in argv)
+
+
 def main(argv=None):
-    # Decided before parsing, so a bad argument of a publishable render also stays off stdout.
     raw = sys.argv[1:] if argv is None else list(argv)
-    publishable = 'render' in raw and any(item == '--local-root' or item.startswith('--local-root=') for item in raw)
-    out = sys.stderr if publishable else sys.stdout
+    out = sys.stderr if _publishable(raw) else sys.stdout
     try:
         parser = _Parser(description=__doc__)
         parser.add_argument('action', choices=('snapshot', 'validate', 'render', 'template'))
@@ -1155,7 +1173,7 @@ def main(argv=None):
         parser.add_argument('--allow-path', action='append', default=[],
                             help='render --local-root: a foreign local path the report cites on purpose '
                                  '(repeatable); never the root')
-        args = parser.parse_args(argv)
+        args = parser.parse_args(raw)
         if args.action in ('validate', 'render') and not args.report:
             raise CheckError('REPORT_REQUIRED')
         if args.action == 'snapshot':

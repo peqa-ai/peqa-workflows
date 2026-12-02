@@ -27,10 +27,15 @@ glued to the word before it (`x>/p`). Anything else before the slash means the
 slash continues something else: a URL path (github.com/demo/app), a relative
 path (src/app, src\\/app) or a word (c++/app, service_/pull).
 
-Remote URLs. From a scheme other than `file://` to the first whitespace, one of
-`< > " ' ` | ;`, or a `)` or `]` the URL did not open (https://host/?next=/app/x),
-a root that lies wholly inside is part of the URL and is neither rewritten nor
-reported. Balanced parentheses and brackets belong to the URL. The foreign
+Local URIs. `file://` and `file://localhost`, any scheme with an empty
+authority (`sqlite:////abs/x.db`) and `vscode://file/abs` name a file on this
+machine: the path after them is a path start.
+
+Remote URLs. From a scheme with an authority, other than the local URIs, to
+the first whitespace, one of `< > " ' ` | ;`, or a `)` or `]` the URL did not
+open (https://host/?next=/app/x), a root that lies wholly inside is part of the
+URL and is neither rewritten nor reported. Balanced parentheses and brackets
+belong to the URL, and so does a `;` inside a Markdown link destination. The foreign
 prefixes below are still reported there.
 
 Where the root ends. At `/`, the end of the text, whitespace, one of
@@ -50,7 +55,7 @@ lies below the home directory. Whitespace inside the root matches any
 whitespace run, so line folding cannot hide it.
 
 Foreign local paths. A path start followed by /Users/, /home/, /private/,
-/tmp/, /var/folders/, /Volumes/ or ~/, and any absolute path after `file://`.
+/tmp/, /var/folders/, /Volumes/ or ~/, and any absolute path after a local URI.
 A caller may allow a foreign path it cites on purpose by its exact spelling,
 which does not cover its descendants nor, inside backticks, quotes or
 parentheses, a longer name; the root is never allowed.
@@ -81,20 +86,26 @@ _CLOSE_CLASS = '[\\s' + re.escape(CLOSERS) + ']'
 _NAME = '[^\\s' + re.escape(CLOSERS) + ']'
 _ANCHOR = '(?:^|(?<=[\\s' + re.escape(OPENERS) + ']))'
 _REDIRECT = '[0-9&]?>>?'
-# After a start: emphasis, then a file URI (empty or localhost authority), a short option (also as
-# Markdown escaped it, \-I) or a redirection. A redirection also opens a path glued to a word (x>/p).
+# URIs that name a file on this machine: file:// (empty or localhost authority), any scheme with an
+# empty authority (sqlite:////abs/db), and the editor links vscode://file/abs.
+_LOCAL_URI = ('(?i:file://(?:localhost)?|vscode(?:-insiders)?://file|[a-z][a-z0-9+.-]*:///(?=/))')
+# After a start: emphasis, then a local URI, a short option (also as Markdown escaped it, \-I) or a
+# redirection. A redirection also opens a path glued to a word (x>/p).
 _LEAD = ('(?:' + _ANCHOR + '(?P<emph>[_*]*)'
-         '(?P<kind>(?i:file)://(?i:localhost)?|\\\\?-[A-Za-z]|' + _REDIRECT + ')?'
+         '(?P<kind>' + _LOCAL_URI + '|\\\\?-[A-Za-z]|' + _REDIRECT + ')?'
          '|(?<=\\S)(?P<redir>' + _REDIRECT + '))')
 _END = '(?=$|/|' + _CLOSE_CLASS + '|[' + re.escape(TRAILING) + ']+(?:$|' + _CLOSE_CLASS + '))'
 _TOKEN = re.compile(_NAME + '*')
 _FOREIGN = re.compile(_LEAD + '(?P<path>(?:/(?:' + '|'.join(re.escape(p) for p in FOREIGN_PREFIXES) + ')/|~/)'
                       + _NAME + '*)')
-_FILE_URI = re.compile(_ANCHOR + '[_*]*(?i:file)://(?i:localhost)?(?P<path>/' + _NAME + '*)')
-_REMOTE_SCHEME = re.compile(r'(?i)(?<![A-Za-z0-9+.-])(?!file://)[a-z][a-z0-9+.-]*://')
+_FILE_URI = re.compile(_ANCHOR + '[_*]*' + _LOCAL_URI + '(?P<path>/' + _NAME + '*)')
+# Remote: a scheme with an authority, other than the local URIs above.
+_REMOTE_SCHEME = re.compile(r'(?i)(?<![A-Za-z0-9+.-])(?!file://|vscode(?:-insiders)?://file/)'
+                            r'[a-z][a-z0-9+.-]*://(?!/)')
 # A remote URL ends at whitespace, a quote, a shell separator, or a ) or ] it did not open itself
 # (balanced ones belong to it: a path with parentheses, an IPv6 authority).
 _URL_STOP = re.compile('[\\s' + re.escape('()[]<>"\'`|;') + ']')
+_LINK_DESTINATION = re.compile(r'\]\(<?$')
 _DELIMITED = {'`': '`', '"': '"', "'": "'", '(': ')', '<': '>', '[': ']'}
 # An allowed path ends like a name ends; a slash would continue it into a descendant.
 _ALLOWED_END = re.compile('$|' + _CLOSE_CLASS + '|[' + re.escape(TRAILING) + ']+(?:$|' + _CLOSE_CLASS + ')')
@@ -137,24 +148,43 @@ def _remote_spans(text: str) -> list[tuple[int, int]]:
     for match in _REMOTE_SCHEME.finditer(text):
         if spans and match.start() < spans[-1][1]:
             continue  # a URL inside the query of another: already covered
-        spans.append((match.start(), _url_end(text, match.end())))
+        # In a Markdown link destination a ; belongs to the URL (a path parameter); elsewhere it
+        # separates shell commands.
+        in_link = bool(_LINK_DESTINATION.search(text, max(0, match.start() - 3), match.start()))
+        spans.append((match.start(), _url_end(text, match.end(), in_link)))
     return spans
 
 
-def _url_end(text: str, position: int) -> int:
+def _url_end(text: str, position: int, in_link: bool = False) -> int:
     depth = {'(': 0, '[': 0}
     while True:
         stop = _URL_STOP.search(text, position)
         if stop is None:
             return len(text)
         char = stop.group()
-        if char in depth:
+        if char == ';' and in_link:
+            pass
+        elif char in depth:
             depth[char] += 1
         elif char in ')]' and depth['(' if char == ')' else '['] > 0:
             depth['(' if char == ')' else '['] -= 1
         else:
             return stop.start()
         position = stop.end()
+
+
+def _citation_closer(text: str, lead: int):
+    """The closer of the delimited citation a path at lead belongs to, or None when it is not delimited."""
+    if lead <= 0:
+        return None
+    if text[lead - 1] in _DELIMITED:
+        return _DELIMITED[text[lead - 1]]
+    if text[lead - 1] == ' ' and lead > 1 and text[lead - 2] == '`':
+        return '`'  # a code span padded with a space
+    start = lead
+    while start > 0 and lead - start < 256 and not text[start - 1].isspace():
+        start -= 1
+    return _DELIMITED.get(text[start]) if start < lead else None
 
 
 def _inside(spans, start, end):
@@ -207,15 +237,21 @@ class LocalPaths:
         """The allowed path written at position, ending where that citation ends, or None.
 
         Inside backticks, quotes, parentheses or brackets the citation ends at its closer, so a short
-        allowed path does not cover a longer name with a space (`/tmp/manual final.md`).
+        allowed path does not cover a longer name with a space (`/tmp/manual final.md`). The opener
+        is the one right before the path, after a padded code span's space, or the one that opens
+        the word the path is glued to ("--file=/tmp/x y"). A link may carry a title after its
+        destination.
         """
-        closer = _DELIMITED.get(text[lead - 1]) if lead > 0 else None
+        closer = _citation_closer(text, lead)
         for item in self.allowed:
             if not text.startswith(item, position):
                 continue
             after = position + len(item)
             if closer is not None:
-                if re.match('[_*]*' + re.escape(closer), text[after:after + 64]):
+                tail = text[after:after + 64]
+                padding = ' ?' if closer == '`' else ''  # a padded code span closes after a space
+                if re.match('[_*]*' + padding + re.escape(closer), tail) or (
+                        closer == ')' and re.match(r'\s+["\'(]', tail)):
                     return item
             elif _ALLOWED_END.match(text, after):
                 return item
