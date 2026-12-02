@@ -41,16 +41,16 @@ CASES = [
      'Falla en a.py', ['/Volumes/Datos/mi\nrepo/a.py']),
     ('K3 raíz con guion y punto', '/Volumes/Datos/proyecto-uno', 'Ver /Volumes/Datos/proyecto-uno/a.txt.',
      'Ver a.txt.', ['/Volumes/Datos/proyecto-uno/a.txt']),
-    ('L1 raíz entre guiones bajos', '/Volumes/D/mi repo', 'Abrir _/Volumes/D/mi repo_ hoy.', 'Abrir _<repo>_ hoy.',
+    ('L1 raíz entre guiones bajos', '/Volumes/D/mi repo', 'Abrir _/Volumes/D/mi repo_ hoy.', 'Abrir _{repo}_ hoy.',
      ['/Volumes/D/mi repo']),
     ('L2 raíz con ~ literal', '~/proyecto', f'Ver {HOME}/proyecto/a.py y ~/proyecto/b.py', 'Ver a.py y b.py',
      [f'{HOME}/proyecto/a.py', '~/proyecto/b.py']),
     ('L4 URL del PR y ruta relativa con la raíz corta', '/app',
      'https://github.com/demo/app/pull/35, src/app/file.py y /app/data.',
      'https://github.com/demo/app/pull/35, src/app/file.py y data.', ['/app/data']),
-    ('M1 URI file://', '/app', 'Captura en file:///app/out/index.html', 'Captura en file://<repo>/out/index.html',
+    ('M1 URI file://', '/app', 'Captura en file:///app/out/index.html', 'Captura en file://{repo}/out/index.html',
      ['/app/out/index.html']),
-    ('M1 opción corta pegada', '/app', 'Compila con cc -I/app/inc -L/app', 'Compila con cc -I<repo>/inc -L<repo>',
+    ('M1 opción corta pegada', '/app', 'Compila con cc -I/app/inc -L/app', 'Compila con cc -I{repo}/inc -L{repo}',
      ['/app/inc', '/app']),
     ('M2 raíz con &', '/work/A&B', 'Ver /work/A&B/local.md', 'Ver local.md', ['/work/A&B/local.md']),
     ('M3 la raíz tras un signo que no abre ruta', '/app', 'Regla en c++/app/normas.md', 'Regla en c++/app/normas.md',
@@ -58,15 +58,23 @@ CASES = [
     ('M3 la raíz /pull dentro de una URL', '/pull', 'PR https://github.com/demo/service_/pull/35',
      'PR https://github.com/demo/service_/pull/35', []),
     ('M4 hermanos con guion bajo', '/app', 'Ver /app_/x y /app__old/x', 'Ver /app_/x y /app__old/x', []),
-    ('M4 guion bajo de cierre', '/app', 'Ver _/app_.', 'Ver _<repo>_.', ['/app']),
+    ('M4 guion bajo de cierre', '/app', 'Ver _/app_.', 'Ver _{repo}_.', ['/app']),
     ('M5 ruta ajena entre guiones bajos', None, 'Copia en _/Volumes/Otro/x.md_', 'Copia en _/Volumes/Otro/x.md_',
      ['/Volumes/Otro/x.md']),
     ('N3 motivo del registro', '/Users/ana/repo', 'Verificar /Users/ana/repo/src/a&b.py', 'Verificar src/a&b.py',
      ['/Users/ana/repo/src/a&b.py']),
     ('Otros directorios con el mismo prefijo', '/work/app', 'Ver /work/app-old/y.py, /work/app.v2 y /work/app_old',
      'Ver /work/app-old/y.py, /work/app.v2 y /work/app_old', []),
+    ('P1 redirecciones de shell', '/app', 'cmd >/app/out.log 2>/app/err',
+     'cmd >{repo}/out.log 2>{repo}/err', ['/app/out.log', '/app/err']),
+    ('P1 opción corta escapada', '/app', 'cc \\-I/app/inc', 'cc \\-I{repo}/inc', ['/app/inc']),
+    ('P5 la raíz dentro de una URL remota', '/app', 'Ver https://example.org/login?next=/app/help y /app/x',
+     'Ver https://example.org/login?next=/app/help y x', ['/app/x']),
+    ('P5 enlace Markdown a una URL remota', '/app', '[ayuda](https://example.org/?n=/app/y)',
+     '[ayuda](https://example.org/?n=/app/y)', []),
+    ('P8 alias de macOS sin /private', '/private/tmp/ck', 'Ver /tmp/ck/a.py', 'Ver a.py', ['/tmp/ck/a.py']),
     ('Fin de frase y delimitadores', '/work/app', 'Ver (/work/app), "/work/app" y `/work/app`.',
-     'Ver (<repo>), "<repo>" y `<repo>`.', ['/work/app']),
+     'Ver ({repo}), "{repo}" y `{repo}`.', ['/work/app']),
 ]
 
 # Text the render escapes the way review_checks._escape does: the detector still sees the root.
@@ -152,11 +160,39 @@ class LocalPathTableTests(unittest.TestCase):
         self.assertIn('/work/app', spell('/work/app/'))
         self.assertIn('~/proyecto', spell('~/proyecto'))
         self.assertIn(HOME + '/proyecto', spell('~/proyecto'))
+        self.assertIn('/tmp/ck', spell('/private/tmp/ck'))
+        self.assertNotIn('~', spell(HOME), 'a bare ~ would match prose')
         self.assertEqual(spell('.'), spell(os.getcwd()))
 
     def test_allowed_paths_never_cover_the_root(self):
-        paths = self.paths.LocalPaths('/Users/ana/repo', allowed=['/Users/ana/repo', '/Users/ana/otro.png.'])
+        paths = self.paths.LocalPaths('/Users/ana/repo', allowed=['/Users/ana/repo', '/Users/ana/otro.png'])
         self.assertEqual(paths.hits('Ver /Users/ana/repo y /Users/ana/otro.png.'), ['/Users/ana/repo'])
+
+    def test_an_allowed_path_is_matched_whole_and_exactly(self):
+        # P7: a name with a space is allowed whole; a longer or shorter name is not the allowed one.
+        paths = self.paths.LocalPaths(allowed=['/tmp/Revisión móvil/antes.png'])
+        self.assertEqual(paths.hits('Ver ![antes](/tmp/Revisión móvil/antes.png).'), [])
+        self.assertEqual(paths.hits('Ver /tmp/Revisión móvil/antes.png.bak'), ['/tmp/Revisión'])
+        self.assertEqual(paths.hits('Ver /tmp/Revisión'), ['/tmp/Revisión'])
+
+    def test_file_uris_are_local_whatever_their_first_directory(self):
+        # P2: the catalog does not limit a file:// URI; a remote URL with the same path is not local.
+        hits = self.paths.LocalPaths().hits('Ver file:///srv/data/x.json, https://example.org/srv/data y /srv/x')
+        self.assertEqual(hits, ['/srv/data/x.json'])
+
+    def test_the_placeholder_survives_markdown(self):
+        # P10: <repo> would be read as an HTML tag and vanish from a comment or a note.
+        self.assertEqual(self.paths.PLACEHOLDER, '{repo}')
+        self.assertEqual(self.paths.LocalPaths('/app').redact('_/app_ y file:///app/x'), '_{repo}_ y file://{repo}/x')
+
+    def test_hits_cost_stays_linear_on_crafted_input(self):
+        # P12: many root matches with long tokens, and many distinct foreign paths, stop at the cap.
+        import time
+        start = time.monotonic()
+        self.paths.LocalPaths('/app').hits('=/app/x' * 50000)
+        self.paths.LocalPaths().hits('=/tmp/z' * 50000)
+        self.paths.LocalPaths('/app').redact(('https://a/?q=' + '=/app/x' * 50 + ' ') * 1000)
+        self.assertLess(time.monotonic() - start, 5)
 
     def test_hits_are_capped(self):
         text = ' '.join(f'/tmp/x{number}' for number in range(30))

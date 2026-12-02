@@ -973,7 +973,12 @@ def render_report(report, repo, language=None, local_root=None, allowed_paths=()
     validation = validate_report(report, repo)
     if not validation['valid']:
         raise CheckError(','.join(validation['errors']))
-    paths = _local_paths().LocalPaths(local_root, allowed_paths) if local_root else None
+    paths = None
+    if local_root is not None:
+        # An empty or unusable root (an unset variable, `/`) must not fall back to the local copy.
+        if not _local_paths().root_spellings(local_root):
+            raise CheckError('LOCAL_ROOT_INVALID')
+        paths = _local_paths().LocalPaths(local_root, allowed_paths)
     report = _redact_root(report, paths)
     language = language or report['language']
     if language not in ('es', 'en'):
@@ -1162,7 +1167,8 @@ def main(argv=None):
         print(json.dumps(output, ensure_ascii=True, sort_keys=True))
         return 2 if type(output) is dict and output.get('valid') is False else 0
     except UnredactedPathsError as exc:
-        print(json.dumps({'valid': False, 'errors': [str(exc)], 'local_path_hits': exc.hits}))
+        # stderr, so a body redirected to a file never holds the paths it refused to publish.
+        print(json.dumps({'valid': False, 'errors': [str(exc)], 'local_path_hits': exc.hits}), file=sys.stderr)
         return 2
     except CheckError as exc:
         print(json.dumps({'valid': False, 'errors': str(exc).split(',')}))

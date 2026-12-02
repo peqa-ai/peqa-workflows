@@ -364,7 +364,7 @@ class ReviewChecksTests(unittest.TestCase):
         escaped = re.sub(r'([\\`*_{}\[\]()#+.!|>-])', r'\\\\\1', root)
         self.assertNotIn(root, published)
         self.assertNotIn(escaped, published)
-        self.assertIn('§ ``Usa `<repo>/` aquí``', published, 'the fence is computed after the root is gone')
+        self.assertIn('§ ``Usa `{repo}/` aquí``', published, 'the fence is computed after the root is gone')
 
     def test_a_pr_url_that_is_not_a_url_is_free_text_and_redacted(self):
         # M2: only a pr_url that SAFE_PR_URL accepts is left as it is; a root with & is found before escaping.
@@ -381,9 +381,13 @@ class ReviewChecksTests(unittest.TestCase):
         report['reason'] = 'Captura en /Users/ana/captura.png; copia en _/Volumes/Otro/x.md_.'
         failed = self.cli('render', '--language', 'es', '--local-root', str(self.repo), report=report, ok=False)
         self.assertEqual(failed.returncode, 2)
-        self.assertEqual(json.loads(failed.stdout), {'valid': False, 'errors': ['LOCAL_PATH_UNREDACTED'],
+        self.assertEqual(failed.stdout, '', 'a body redirected to a file never holds the refused paths')
+        self.assertEqual(json.loads(failed.stderr), {'valid': False, 'errors': ['LOCAL_PATH_UNREDACTED'],
                                                       'local_path_hits': ['/Users/ana/captura.png',
                                                                           '/Volumes/Otro/x.md']})
+        for root in ('', '/'):
+            empty = self.cli('render', '--language', 'es', '--local-root', root, report=report, ok=False)
+            self.assertEqual(json.loads(empty.stdout)['errors'], ['LOCAL_ROOT_INVALID'])
         allowed = self.cli('render', '--language', 'es', '--local-root', str(self.repo),
                            '--allow-path', '/Users/ana/captura.png', '--allow-path', '/Volumes/Otro/x.md',
                            report=report).stdout
@@ -816,7 +820,7 @@ class ReviewChecksTests(unittest.TestCase):
         published = self.cli('render', '--language', 'es', '--local-root', str(self.repo), report=report).stdout
         self.assertNotIn(str(self.repo), published)
         budget_line = next(line for line in published.splitlines() if line.startswith('**Presupuesto:**'))
-        self.assertIn('motivo: Verificar src/a&amp;b\\.py; solicitada por: Fixture en &lt;repo&gt;', budget_line)
+        self.assertIn('motivo: Verificar src/a&amp;b\\.py; solicitada por: Fixture en \\{repo\\}', budget_line)
         local = self.cli('render', '--language', 'es', report=report).stdout
         self.assertIn('Verificar', local)
 

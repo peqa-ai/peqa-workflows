@@ -19,11 +19,17 @@ How to use it:
    non-empty result means do not publish.
 
 Where a path starts. At the start of the text or after whitespace or one of
-`( [ { < " ' ` | = , ; :`, then optionally a run of Markdown emphasis markers
-(`_`, `*`) and then optionally `file://` (any case) or a short option glued to
-the path (`-I`, `-L`). Anything else before the slash means the slash continues
-something else: a URL (github.com/demo/app), a relative path (src/app) or a word
-(c++/app, service_/pull). `>` is not a start, so `<repo>/x` never looks local.
+`( [ { < " ' ` | = , ; : \\`, then optionally a run of Markdown emphasis markers
+(`_`, `*`) and then optionally `file://` (any case), a short option glued to the
+path (`-I`, `-L`) or a shell redirection (`>`, `>>`, `2>`, `&>`). Anything else
+before the slash means the slash continues something else: a URL path
+(github.com/demo/app), a relative path (src/app) or a word (c++/app,
+service_/pull). `>` alone is not a start, so `{repo}/x` never looks local.
+
+Remote URLs. Inside a whitespace-delimited token that carries a scheme other
+than `file://` (https://host/?next=/app/x), the root is part of the URL and is
+neither rewritten nor reported. The foreign prefixes below are still reported
+there.
 
 Where the root ends. At `/`, the end of the text, whitespace, one of
 `) ] } < > " ' ` | , ;`, or a run of `. : ! ? _ *` followed by one of those.
@@ -31,38 +37,49 @@ Any other character continues the name: /app-old, /app_old, /app.v2, /app_/x
 and /app__old/x are other directories.
 
 What the redactor writes. `/root/rest` becomes `rest`, a relative path. After
-`file://` or a short option it becomes `<repo>/rest`, so the URI or the option
-keeps its shape. The root alone becomes `<repo>`.
+`file://`, a short option or a redirection it becomes `{repo}/rest`, so the URI,
+the option or the redirection keeps its shape. The root alone becomes `{repo}`,
+which Markdown shows as written.
 
 Spellings of the root. Its absolute and resolved forms after expanding `~`,
-and its `~/` form when it lies under the home directory. Whitespace inside the
-root matches any whitespace run, so line folding cannot hide it.
+the macOS form without `/private` (/tmp, /var, /etc), and its `~` form when it
+lies below the home directory. Whitespace inside the root matches any
+whitespace run, so line folding cannot hide it.
 
 Foreign local paths. A path start followed by /Users/, /home/, /private/,
-/tmp/, /var/folders/, /Volumes/ or ~/.
+/tmp/, /var/folders/, /Volumes/ or ~/, and any absolute path after `file://`.
+A caller may allow a foreign path it cites on purpose by its exact spelling;
+the root is never allowed.
 """
 from __future__ import annotations
 
+from bisect import bisect_right
 import html
 import os
 import re
 
 
-PLACEHOLDER = '<repo>'
+PLACEHOLDER = '{repo}'
 MAX_HITS = 20
-OPENERS = '([{<"\'`|=,;:'
+OPENERS = '([{<"\'`|=,;:\\'
 CLOSERS = ')]}<>"\'`|,;'
 TRAILING = '.:!?_*'
 FOREIGN_PREFIXES = ('Users', 'home', 'private', 'tmp', 'var/folders', 'Volumes')
+MACOS_PRIVATE = ('/private/tmp', '/private/var', '/private/etc')
 
 _CLOSE_CLASS = '[\\s' + re.escape(CLOSERS) + ']'
-_LEAD = ('(?:^|(?<=[\\s' + re.escape(OPENERS) + ']))'
-         '(?P<emph>[_*]*)'
-         '(?P<kind>(?i:file)://|-[A-Za-z])?')
+_NAME = '[^\\s' + re.escape(CLOSERS) + ']'
+_ANCHOR = '(?:^|(?<=[\\s' + re.escape(OPENERS) + ']))'
+_LEAD = (_ANCHOR + '(?P<emph>[_*]*)'
+         '(?P<kind>(?i:file)://|-[A-Za-z]|[0-9&]?>>?)?')
 _END = '(?=$|/|' + _CLOSE_CLASS + '|[' + re.escape(TRAILING) + ']+(?:$|' + _CLOSE_CLASS + '))'
-_TOKEN = re.compile('[^\\s' + re.escape(CLOSERS) + ']*')
+_TOKEN = re.compile(_NAME + '*')
 _FOREIGN = re.compile(_LEAD + '(?P<path>(?:/(?:' + '|'.join(re.escape(p) for p in FOREIGN_PREFIXES) + ')/|~/)'
-                      '[^\\s' + re.escape(CLOSERS) + ']*)')
+                      + _NAME + '*)')
+_FILE_URI = re.compile(_ANCHOR + '[_*]*(?i:file)://(?P<path>/' + _NAME + '*)')
+_REMOTE_SCHEME = re.compile(r'(?i)(?<![A-Za-z0-9+.-])(?!file://)[a-z][a-z0-9+.-]*://')
+_TOKEN_END = re.compile(r'\s|$')
+_PATH_END = re.compile('$|/|' + _CLOSE_CLASS + '|[' + re.escape(TRAILING) + ']+(?:$|' + _CLOSE_CLASS + ')')
 
 
 def root_spellings(local_root: str | None) -> list[str]:
@@ -75,11 +92,14 @@ def root_spellings(local_root: str | None) -> list[str]:
         candidate = candidate.rstrip('/')
         if len(candidate) > 1:
             spellings.add(candidate)
-    home = os.path.expanduser('~').rstrip('/')
-    if len(home) > 1:
-        for candidate in list(spellings):
-            if candidate.startswith(home + '/'):
-                spellings.add('~' + candidate[len(home):])
+            for private in MACOS_PRIVATE:  # macOS resolves /tmp to /private/tmp; text may use either
+                if candidate == private or candidate.startswith(private + '/'):
+                    spellings.add(candidate[len('/private'):])
+    home = os.path.realpath(os.path.expanduser('~')).rstrip('/'), os.path.expanduser('~').rstrip('/')
+    for candidate in list(spellings):
+        for prefix in home:
+            if len(prefix) > 1 and candidate.startswith(prefix + '/'):  # a bare ~ would match prose
+                spellings.add('~' + candidate[len(prefix):])
     return sorted(spellings, key=len, reverse=True)
 
 
@@ -90,8 +110,21 @@ def plain_text(text: str) -> str:
     return html.unescape(text)
 
 
-def _trim(token: str) -> str:
-    return token.rstrip(TRAILING)
+def _remote_spans(text: str) -> list[tuple[int, int]]:
+    """From each remote URL scheme to the end of its whitespace-delimited token, in order."""
+    spans = []
+    for match in _REMOTE_SCHEME.finditer(text):
+        end = _TOKEN_END.search(text, match.end()).start()
+        if spans and match.start() < spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(end, spans[-1][1]))
+        else:
+            spans.append((match.start(), end))
+    return spans
+
+
+def _inside(spans, position):
+    index = bisect_right(spans, (position, float('inf'))) - 1
+    return index >= 0 and spans[index][0] < position < spans[index][1]
 
 
 class LocalPaths:
@@ -99,42 +132,72 @@ class LocalPaths:
 
     def __init__(self, local_root: str | None = None, allowed=()):
         self.spellings = root_spellings(local_root)
-        self.allowed = {_trim(item) for item in allowed or () if isinstance(item, str) and item}
+        self.allowed = sorted({item for item in allowed or () if isinstance(item, str) and item},
+                              key=len, reverse=True)
         self._root = None
         if self.spellings:
             alternatives = '|'.join(''.join('\\s+' if run.isspace() else re.escape(run)
                                             for run in re.findall(r'\s+|\S', spelling))
                                     for spelling in self.spellings)
             self._root = re.compile(_LEAD + '(?P<root>' + alternatives + ')'
-                                    '(?:(?P<slash>/)(?=[^\\s' + re.escape(CLOSERS) + '])|' + _END + ')')
+                                    '(?:(?P<slash>/)(?=' + _NAME + ')|' + _END + ')')
+
+    def _roots(self, text):
+        """The root matches that are local paths, not part of a remote URL."""
+        if self._root is None:
+            return
+        spans = _remote_spans(text)
+        for match in self._root.finditer(text):
+            if not _inside(spans, match.start('root')):
+                yield match
 
     def redact(self, text: str) -> str:
         """Free text with every occurrence of the root removed; call it before escaping or formatting."""
         if self._root is None or not isinstance(text, str):
             return text
-
-        def replace(match):
+        parts, last = [], 0
+        for match in self._roots(text):
             lead = match.group('emph') + (match.group('kind') or '')
             if match.group('slash'):
-                return lead + (PLACEHOLDER + '/' if match.group('kind') else '')
-            return lead + PLACEHOLDER
-        return self._root.sub(replace, text)
+                lead += PLACEHOLDER + '/' if match.group('kind') else ''
+            else:
+                lead += PLACEHOLDER
+            parts.append(text[last:match.start()] + lead)
+            last = match.end()
+        return ''.join(parts) + text[last:]
+
+    def _allowed_at(self, text, position):
+        """The allowed path written at position, ending where a path ends, or None."""
+        for item in self.allowed:
+            if text.startswith(item, position) and _PATH_END.match(text, position + len(item)):
+                return item
+        return None
 
     def hits(self, text: str) -> list[str]:
-        """What is still local in a text about to be published: the root, then unallowed foreign paths."""
+        """What is still local in a text about to be published: the root, then unallowed foreign paths.
+
+        Stops at MAX_HITS: a longer list would not change the verdict.
+        """
         text = plain_text(text)
-        found, starts = [], set()
-        if self._root is not None:
-            for match in self._root.finditer(text):
-                starts.add(match.start('root'))
-                # The root itself may hold whitespace; the rest of its path ends at the first one.
-                token = _trim(match.group('root') + _TOKEN.match(text, match.end('root')).group())
-                if token not in found:
-                    found.append(token)
-        for match in _FOREIGN.finditer(text):
-            if match.start('path') in starts:
-                continue
-            token = _trim(match.group('path'))
-            if token not in self.allowed and token not in found:
+        found, seen, starts = [], set(), set()
+
+        def add(token):
+            if token not in seen:
+                seen.add(token)
                 found.append(token)
-        return found[:MAX_HITS]
+            return len(found) >= MAX_HITS
+
+        for match in self._roots(text):
+            starts.add(match.start('root'))
+            # The root itself may hold whitespace; the rest of its path ends at the first one.
+            if add((match.group('root') + _TOKEN.match(text, match.end('root')).group()).rstrip(TRAILING)):
+                return found
+        for pattern in (_FOREIGN, _FILE_URI):
+            for match in pattern.finditer(text):
+                position = match.start('path')
+                if position in starts or self._allowed_at(text, position):
+                    continue
+                starts.add(position)
+                if add(match.group('path').rstrip(TRAILING)):
+                    return found
+        return found

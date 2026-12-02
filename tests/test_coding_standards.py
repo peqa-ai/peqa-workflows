@@ -469,6 +469,16 @@ class ResolveTests(Fixture):
                        'target': 'pkg/ausente.md'}, output['problems'])
         self.assertNotIn('unknown', self.by_path(output)['pkg/other/a.py'])
 
+    def test_rows_of_a_routed_standard_with_another_name_are_checked(self):
+        # P11: docs/python.md is read as a routed standard, so its broken row is reported too.
+        repo = self.repo('solo', {'AGENTS.md': 'CODING_STANDARDS.md',
+                                  'CODING_STANDARDS.md': '# R\n| `src/` | `docs/python.md` | x | y |\n',
+                                  'docs/python.md': '# Py\n| `src/api/` | `ausente.md` | x | y |\n'})
+        output = self.resolve(repo, 'src/main.py')
+        self.assertEqual(self.by_path(output)['src/main.py']['standards'], ['CODING_STANDARDS.md', 'docs/python.md'])
+        self.assertIn({'code': 'ROUTE_TARGET_MISSING', 'file': 'docs/python.md', 'target': 'docs/ausente.md'},
+                      output['problems'])
+
     def test_an_unsafe_route_target_is_not_reported_as_missing(self):
         repo = self.repo('solo', {'AGENTS.md': 'CODING_STANDARDS.md', 'outside.md': '# Fuera\n',
                                   'CODING_STANDARDS.md': '# R\n| `api/` | `api.md` | x | y |\n'})

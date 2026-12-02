@@ -626,6 +626,8 @@ def build_pr_review_payload(
     if not isinstance(findings, list) or len(findings) > 500:
         raise PlanError('FINDINGS_INVALID')
 
+    if local_root is not None and not local_paths.root_spellings(local_root):
+        raise PlanError('LOCAL_ROOT_INVALID')  # an unset variable must not skip the redaction
     diff_lines = extract_diff_right_lines(diff_text)
     paths = local_paths.LocalPaths(local_root, allowed_paths)
     inline_comments = []

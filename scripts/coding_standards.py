@@ -355,13 +355,13 @@ class Mapper:
         return None
 
     def check_rows(self, checked):
-        """Check every row of each CODING_STANDARDS.md read so far and not yet in checked.
+        """Check every row of each standards file read so far and not yet in checked.
 
-        A folder's file read while resolving one path has its other rows checked too.
+        A folder's file read while resolving one path has its other rows checked too, and so has a
+        routed file, although only folder files route the paths below them.
         """
         while True:
-            pending = [file for file, record in self.files.items()
-                       if record and file not in checked and PurePosixPath(file).name == NAME]
+            pending = [file for file, record in self.files.items() if record and file not in checked]
             if not pending:
                 return
             for file in pending:

@@ -473,7 +473,7 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
         summary = 'Ver /Volumes/Datos/proyecto\\-uno/a\\.txt y `/Volumes/Datos/proyecto-uno`.'
         self.assertEqual(self.hits([], summary=summary, local_root=root),
                          ['/Volumes/Datos/proyecto-uno/a.txt', '/Volumes/Datos/proyecto-uno'])
-        clean = 'Ver a\\.txt y `&lt;repo&gt;` en https://github.com/demo/service\\_/pull/35.'
+        clean = 'Ver a\\.txt y `{repo}` en https://github.com/demo/service\\_/pull/35.'
         self.assertEqual(self.payload([], summary=clean, local_root='/pull')['payload']['body'], clean)
 
     def test_orca_note_cites_the_rule_as_inline_code(self):
@@ -498,7 +498,7 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
         result = self.payload([finding, dict(finding, id='F2', line=88, path='src/billing.py')], local_root=root)
         for text in (result['payload']['body'], result['payload']['comments'][0]['body'], *result['orca_notes']):
             self.assertNotIn('/Volumes/D', text)
-            self.assertIn('_<repo>_', text)
+            self.assertIn('_{repo}_', text)
         self.assertEqual(self.hits([], summary=f'Ver _{root}_ hoy.', local_root=root), [root])
         self.assertEqual(self.hits([], summary='Ver /app_old/x.', local_root='/app'), [])
         self.assertEqual(self.hits([], summary='Copia en _/Volumes/Otro/x.txt_'), ['/Volumes/Otro/x.txt'])
@@ -530,8 +530,8 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
                 for published in (result['payload']['body'], result['payload']['comments'][0]['body'],
                                   *result['orca_notes']):
                     self.assertNotIn('proyecto-x', published)
-                    self.assertTrue('file://<repo>/out/index.html' in published or
-                                    '-I<repo>/inc -L<repo>/lib' in published, published)
+                    self.assertTrue('file://{repo}/out/index.html' in published or
+                                    '-I{repo}/inc -L{repo}/lib' in published, published)
 
     def test_detector_sees_local_paths_inside_file_uris_and_short_options(self):
         hits = self.hits([], summary='Ver file:///Users/ana/x.html y cc -I/Volumes/D/inc')
@@ -638,12 +638,16 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
     def test_local_root_never_rewrites_ordinary_text(self):
         text = 'Versión 1.2.3 en ./src y a.b.c; ver /work/app/src/x.py, /work/app y /work/app-old/y.py.'
         finding = self.finding(path='src/auth.py', line=13, evidence=text)
-        for root in ('.', './', '', '/', None):
+        for root in ('.', './', None):
             with self.subTest(root=root):
                 body = self.payload([finding], summary=text, local_root=root)['payload']['comments'][0]['body']
                 self.assertIn(text, body)
+        for root in ('', '/'):
+            with self.subTest(root=root), self.assertRaises(self.plan.PlanError) as caught:
+                self.payload([finding], local_root=root)
+            self.assertEqual(str(caught.exception), 'LOCAL_ROOT_INVALID', 'an unset variable must not skip redaction')
         body = self.payload([finding], local_root='/work/app/')['payload']['comments'][0]['body']
-        self.assertIn('Versión 1.2.3 en ./src y a.b.c; ver src/x.py, <repo> y /work/app-old/y.py.', body)
+        self.assertIn('Versión 1.2.3 en ./src y a.b.c; ver src/x.py, {repo} y /work/app-old/y.py.', body)
 
     def test_remaining_local_paths_fail_closed_until_rewritten_or_allowed(self):
         finding = self.finding(path='src/auth.py', line=13, evidence='Traza en /Users/ana/proyecto/log.txt.')
