@@ -19,7 +19,7 @@ How to use it:
    non-empty result means do not publish.
 
 Where a path starts. At the start of the text or after whitespace or one of
-`( [ { < " ' ` | = , ; :`, then optionally a run of Markdown emphasis markers
+`( [ { < " ' ` | = , ; :` or a typographic opening quote (“ ‘ «), then optionally a run of Markdown emphasis markers
 (`_`, `*`) and then optionally `file://` or `file://localhost` (any case), a
 short option glued to the path (`-I`, `-L`, or `\\-I` as Markdown escapes it) or
 a shell redirection (`>`, `>>`, `2>`, `&>`). A redirection also opens a path
@@ -27,9 +27,11 @@ glued to the word before it (`x>/p`). Anything else before the slash means the
 slash continues something else: a URL path (github.com/demo/app), a relative
 path (src/app, src\\/app) or a word (c++/app, service_/pull).
 
-Local URIs. `file://` and `file://localhost`, any scheme with an empty
-authority (`sqlite:////abs/x.db`) and `vscode://file/abs` name a file on this
-machine: the path after them is a path start.
+Local URIs. `file://localhost`, `vscode://file/abs`, the SQLite dialects with
+four slashes (`sqlite:////abs/x.db`; three slashes is a relative database) and
+any other scheme with an empty authority and an absolute path (`file:///abs`,
+`git+file:///abs`, `unix:///abs`) name a file on this machine: the path after
+them is a path start.
 
 Remote URLs. From a scheme with an authority, other than the local URIs, to
 the first whitespace, one of `< > " ' ` | ;`, or a `)` or `]` the URL did not
@@ -39,7 +41,7 @@ belong to the URL, and so does a `;` inside a Markdown link destination. The for
 prefixes below are still reported there.
 
 Where the root ends. At `/`, the end of the text, whitespace, one of
-`) ] } < > " ' ` | , ;`, or a run of `. : ! ? _ *` followed by one of those.
+`) ] } < > " ' ` | , ;`, a typographic closing quote (” ’ »), or a run of `. : ! ? _ *` followed by one of those.
 Any other character continues the name: /app-old, /app_old, /app.v2, /app_/x
 and /app__old/x are other directories.
 
@@ -76,8 +78,8 @@ import re
 
 PLACEHOLDER = '{repo}'
 MAX_HITS = 20
-OPENERS = '([{<"\'`|=,;:'
-CLOSERS = ')]}<>"\'`|,;'
+OPENERS = '([{<"\'`|=,;:“‘«'
+CLOSERS = ')]}<>"\'`|,;”’»'
 TRAILING = '.:!?_*'
 FOREIGN_PREFIXES = ('Users', 'home', 'private', 'tmp', 'var/folders', 'Volumes')
 MACOS_PRIVATE = ('/private/tmp', '/private/var', '/private/etc')
@@ -86,9 +88,11 @@ _CLOSE_CLASS = '[\\s' + re.escape(CLOSERS) + ']'
 _NAME = '[^\\s' + re.escape(CLOSERS) + ']'
 _ANCHOR = '(?:^|(?<=[\\s' + re.escape(OPENERS) + ']))'
 _REDIRECT = '[0-9&]?>>?'
-# URIs that name a file on this machine: file:// (empty or localhost authority), any scheme with an
-# empty authority (sqlite:////abs/db), and the editor links vscode://file/abs.
-_LOCAL_URI = ('(?i:file://(?:localhost)?|vscode(?:-insiders)?://file|[a-z][a-z0-9+.-]*:///(?=/))')
+# URIs that name a file on this machine: file://localhost, the editor links vscode://file/abs, the
+# SQLite dialects (four slashes for an absolute path: sqlite:////abs/db) and any other scheme with an
+# empty authority and an absolute path (file:///abs, git+file:///abs, unix:///abs).
+_LOCAL_URI = ('(?i:file://localhost|vscode(?:-insiders)?://file|sqlite(?:\\+[a-z0-9]+)?:///(?=/)'
+              '|(?!sqlite)[a-z][a-z0-9+.-]*://(?=/))')
 # After a start: emphasis, then a local URI, a short option (also as Markdown escaped it, \-I) or a
 # redirection. A redirection also opens a path glued to a word (x>/p).
 _LEAD = ('(?:' + _ANCHOR + '(?P<emph>[_*]*)'
@@ -106,7 +110,9 @@ _REMOTE_SCHEME = re.compile(r'(?i)(?<![A-Za-z0-9+.-])(?!file://|vscode(?:-inside
 # (balanced ones belong to it: a path with parentheses, an IPv6 authority).
 _URL_STOP = re.compile('[\\s' + re.escape('()[]<>"\'`|;') + ']')
 _LINK_DESTINATION = re.compile(r'\]\(<?$')
-_DELIMITED = {'`': '`', '"': '"', "'": "'", '(': ')', '<': '>', '[': ']'}
+_DELIMITED = {'`': '`', '"': '"', "'": "'", '(': ')', '<': '>', '[': ']', '“': '”', '‘': '’', '«': '»'}
+_SYMMETRIC = '`"\''
+_LINK_TITLE = re.compile(r'\s+(?:"[^"]*"|\'[^\']*\'|\([^)]*\))\s*\)')
 # An allowed path ends like a name ends; a slash would continue it into a descendant.
 _ALLOWED_END = re.compile('$|' + _CLOSE_CLASS + '|[' + re.escape(TRAILING) + ']+(?:$|' + _CLOSE_CLASS + ')')
 
@@ -184,7 +190,17 @@ def _citation_closer(text: str, lead: int):
     start = lead
     while start > 0 and lead - start < 256 and not text[start - 1].isspace():
         start -= 1
-    return _DELIMITED.get(text[start]) if start < lead else None
+    # The innermost delimiter still open in the word: `"--file=/x"` closes at the quote, and a code
+    # span already closed before = (`VAR`=/x) does not count.
+    prefix, best, closer = text[start:lead], -1, None
+    for opener, close in _DELIMITED.items():
+        if opener in _SYMMETRIC:
+            is_open = prefix.count(opener) % 2 == 1
+        else:
+            is_open = prefix.count(opener) > prefix.count(close)
+        if is_open and prefix.rfind(opener) > best:
+            best, closer = prefix.rfind(opener), close
+    return closer
 
 
 def _inside(spans, start, end):
@@ -243,6 +259,8 @@ class LocalPaths:
         destination.
         """
         closer = _citation_closer(text, lead)
+        # A title may follow only a link destination: ](/path "Title").
+        link = closer == ')' and lead >= 2 and text[lead - 2:lead] == ']('
         for item in self.allowed:
             if not text.startswith(item, position):
                 continue
@@ -251,7 +269,7 @@ class LocalPaths:
                 tail = text[after:after + 64]
                 padding = ' ?' if closer == '`' else ''  # a padded code span closes after a space
                 if re.match('[_*]*' + padding + re.escape(closer), tail) or (
-                        closer == ')' and re.match(r'\s+["\'(]', tail)):
+                        link and _LINK_TITLE.match(tail)):
                     return item
             elif _ALLOWED_END.match(text, after):
                 return item

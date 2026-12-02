@@ -393,12 +393,15 @@ class ReviewChecksTests(unittest.TestCase):
         self.assertEqual((bad.stdout, json.loads(bad.stderr)['errors']), ('', ['ARGUMENTS_INVALID']))
         plain = self.cli('validate', '--language', 'fr', report=report, ok=False)
         self.assertEqual(json.loads(plain.stdout)['errors'], ['ARGUMENTS_INVALID'])
-        # R6: an abbreviated option still selects stderr; a value that reads "render" does not.
+        # R6 and CR5 R10: an abbreviated option or an unknown one before render still selects stderr;
+        # a value that reads "render" does not.
         for args, channel in ((['render', '--repo', '.', '--local-r', '/app'], 'stderr'),
-                              (['validate', '--repo', 'render', '--local-root', '/app'], 'stdout')):
+                              (['validate', '--repo', 'render', '--local-root', '/app'], 'stdout'),
+                              (['--langauge', 'es', 'render', '--repo', '.', '--local-root', '/app'], 'stderr')):
             result = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,
                                     timeout=20, cwd=self.repo)
-            self.assertEqual(json.loads(getattr(result, channel))['errors'], ['REPORT_REQUIRED'], args)
+            expected = ['ARGUMENTS_INVALID'] if args[0].startswith('--') else ['REPORT_REQUIRED']
+            self.assertEqual(json.loads(getattr(result, channel))['errors'], expected, args)
             self.assertEqual(getattr(result, 'stdout' if channel == 'stderr' else 'stderr'), '')
         allowed = self.cli('render', '--language', 'es', '--local-root', str(self.repo),
                            '--allow-path', '/Users/ana/captura.png', '--allow-path', '/Volumes/Otro/x.md',

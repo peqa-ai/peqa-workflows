@@ -1151,11 +1151,14 @@ def _publishable(argv):
     lenient.add_argument('action', nargs='?')
     for option in ('--repo', '--report', '--language', '--depth', '--local-root', '--allow-path'):
         lenient.add_argument(option, action='append' if option == '--allow-path' else 'store')
+    words = 'render' in argv and any(item.startswith('--local-r') for item in argv)
     try:
-        known, _ = lenient.parse_known_args(argv)
-        return known.action == 'render' and known.local_root is not None
+        known, extra = lenient.parse_known_args(argv)
     except (ValueError, TypeError):
-        return 'render' in argv and any(item.startswith('--local-r') for item in argv)
+        return words
+    if extra or known.action not in ('snapshot', 'validate', 'render', 'template'):
+        return words  # an unknown option took the action's place: the parse is inconclusive
+    return known.action == 'render' and known.local_root is not None
 
 
 def main(argv=None):

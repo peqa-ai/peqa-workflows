@@ -92,6 +92,12 @@ CASES = [
      ['/app/x.py:3']),
     ('R3 ; dentro del destino de un enlace', '/app', '[g](https://example.org/guide;v=1?next=/app/help)',
      '[g](https://example.org/guide;v=1?next=/app/help)', []),
+    ('CR5 R2 URI de pip con autoridad vacía', '/app', 'pip install git+file:///app/pkg',
+     'pip install git+file://{repo}/pkg', ['/app/pkg']),
+    ('CR5 R2 socket de Docker', '/app', 'DOCKER_HOST=unix:///app/docker.sock', 'DOCKER_HOST=unix://{repo}/docker.sock',
+     ['/app/docker.sock']),
+    ('CR5 R7 comillas tipográficas de GLib', '/app', 'Failed to open file “/app/x.txt”: No such file',
+     'Failed to open file “x.txt”: No such file', ['/app/x.txt']),
     ('Fin de frase y delimitadores', '/work/app', 'Ver (/work/app), "/work/app" y `/work/app`.',
      'Ver ({repo}), "{repo}" y `{repo}`.', ['/work/app']),
 ]
@@ -213,6 +219,10 @@ class LocalPathTableTests(unittest.TestCase):
         self.assertEqual(short.hits('"--file=/tmp/manual" y ` /tmp/manual `'), [])
         # R5: a link may carry a title after the allowed destination.
         self.assertEqual(short.hits('[guía](/tmp/manual "Guía de prueba")'), [])
+        # CR5 R8: a parenthesis in a cited name is not a link title.
+        self.assertEqual(short.hits('Ver (/tmp/manual (copia).pdf)'), ['/tmp/manual'])
+        # CR5 R9: the innermost open delimiter closes the citation; a code span closed before = does not.
+        self.assertEqual(short.hits('`"--file=/tmp/manual"` y `VAR`=/tmp/manual y “/tmp/manual”'), [])
 
     def test_file_uris_are_local_whatever_their_first_directory(self):
         # P2: the catalog does not limit a file:// URI; a remote URL with the same path is not local.
@@ -223,6 +233,9 @@ class LocalPathTableTests(unittest.TestCase):
         local = self.paths.LocalPaths().hits('sqlite:////srv/x.db, vscode://file/srv/y.py:3, sqlite:///rel.db, '
                                             'sqlite:///:memory: y https://github.com/demo/app/pull/35')
         self.assertEqual(local, ['/srv/x.db', '/srv/y.py:3'])
+        # CR5 R2 and R7: three-slash URIs other than SQLite, and a typographic quote before a catalog path.
+        self.assertEqual(self.paths.LocalPaths().hits('git+file:///srv/a, unix:///srv/b, sqlite:///rel.db y “/private/x”'),
+                         ['/private/x', '/srv/a', '/srv/b'])
 
     def test_the_placeholder_survives_markdown(self):
         # P10: <repo> would be read as an HTML tag and vanish from a comment or a note.
