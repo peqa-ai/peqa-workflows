@@ -364,7 +364,32 @@ class ReviewChecksTests(unittest.TestCase):
         escaped = re.sub(r'([\\`*_{}\[\]()#+.!|>-])', r'\\\\\1', root)
         self.assertNotIn(root, published)
         self.assertNotIn(escaped, published)
-        self.assertIn('§ ```Usa `` aquí```', published, 'the fence is computed after the root is gone')
+        self.assertIn('§ ``Usa `<repo>/` aquí``', published, 'the fence is computed after the root is gone')
+
+    def test_a_pr_url_that_is_not_a_url_is_free_text_and_redacted(self):
+        # M2: only a pr_url that SAFE_PR_URL accepts is left as it is; a root with & is found before escaping.
+        root = self.repo / 'A&B'  # never created: the root is only text to look for
+        report = self.report()
+        report['trace']['pr_url'] = f'{root}/local.md'
+        published = self.cli('render', '--language', 'es', '--local-root', str(root), report=report).stdout
+        scope = next(line for line in published.splitlines() if line.startswith('**Alcance:**'))
+        self.assertIn('local\\.md', scope)
+        self.assertNotIn('A&amp;B', published)
+
+    def test_publishable_render_fails_closed_on_a_local_path_left_in_it(self):
+        report = self.report()
+        report['reason'] = 'Captura en /Users/ana/captura.png; copia en _/Volumes/Otro/x.md_.'
+        failed = self.cli('render', '--language', 'es', '--local-root', str(self.repo), report=report, ok=False)
+        self.assertEqual(failed.returncode, 2)
+        self.assertEqual(json.loads(failed.stdout), {'valid': False, 'errors': ['LOCAL_PATH_UNREDACTED'],
+                                                      'local_path_hits': ['/Users/ana/captura.png',
+                                                                          '/Volumes/Otro/x.md']})
+        allowed = self.cli('render', '--language', 'es', '--local-root', str(self.repo),
+                           '--allow-path', '/Users/ana/captura.png', '--allow-path', '/Volumes/Otro/x.md',
+                           report=report).stdout
+        self.assertIn('/Users/ana/captura\\.png', allowed)
+        self.assertIn('Captura', self.cli('render', '--language', 'es', report=report).stdout,
+                      'the local copy, without --local-root, is not checked')
 
     def test_cited_heading_with_backtick_runs_renders_as_one_code_span(self):
         report = self.report()

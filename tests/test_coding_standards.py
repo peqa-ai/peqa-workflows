@@ -443,6 +443,41 @@ class ResolveTests(Fixture):
                        'target': 'pkg/mid/child/rules.md', 'submodule_map': 'pkg/mid'}, output['problems'])
         self.assertEqual(self.by_path(output)['pkg/api/a.py']['unknown'], 'SUBMODULE_MAP_INCOMPLETE')
 
+    def test_an_unsafe_target_under_a_lost_map_still_names_the_row(self):
+        # M7: a symlinked target below a repository whose map was cut is unverified, with its row's file.
+        manifest = '[submodule "pad"]\n\tpath = pad\n' + '#' * (256 * 1024) + '\n[submodule "child"]\n\tpath = child\n'
+        mid = self.repo('mid', {'.gitmodules': manifest, 'README.md': 'x\n'})
+        (mid / 'child').mkdir()
+        os.symlink('../README.md', mid / 'child' / 'rules.md')
+        self.git(mid, 'add', '-A')
+        self.git(mid, 'commit', '-qm', 'link')
+        top = self.repo('top', {'AGENTS.md': 'CODING_STANDARDS.md',
+                                'pkg/CODING_STANDARDS.md': '# Pkg\n| `api/` | `mid/child/rules.md` | x | y |\n'})
+        self.git(top, 'submodule', 'add', '-q', str(mid), 'pkg/mid')
+        output = self.resolve(top, 'pkg/api/a.py')
+        self.assertIn({'code': 'ROUTE_TARGET_UNVERIFIED', 'file': 'pkg/CODING_STANDARDS.md',
+                       'target': 'pkg/mid/child/rules.md', 'submodule_map': 'pkg/mid'}, output['problems'])
+        self.assertIn({'code': 'STANDARDS_FILE_UNSAFE', 'file': 'pkg/mid/child/rules.md'}, output['problems'])
+        self.assertEqual(self.by_path(output)['pkg/api/a.py']['unknown'], 'STANDARDS_FILE_UNSAFE')
+
+    def test_every_row_of_a_folder_standard_is_checked_whatever_path_found_it(self):
+        # M7: pkg/other/a.py reaches pkg/CODING_STANDARDS.md; its api/ row is broken and is reported anyway.
+        repo = self.repo('solo', {'AGENTS.md': 'CODING_STANDARDS.md', 'CODING_STANDARDS.md': '# R\n',
+                                  'pkg/CODING_STANDARDS.md': '# Pkg\n| `api/` | `ausente.md` | x | y |\n'})
+        output = self.resolve(repo, 'pkg/other/a.py')
+        self.assertIn({'code': 'ROUTE_TARGET_MISSING', 'file': 'pkg/CODING_STANDARDS.md',
+                       'target': 'pkg/ausente.md'}, output['problems'])
+        self.assertNotIn('unknown', self.by_path(output)['pkg/other/a.py'])
+
+    def test_an_unsafe_route_target_is_not_reported_as_missing(self):
+        repo = self.repo('solo', {'AGENTS.md': 'CODING_STANDARDS.md', 'outside.md': '# Fuera\n',
+                                  'CODING_STANDARDS.md': '# R\n| `api/` | `api.md` | x | y |\n'})
+        os.symlink('outside.md', repo / 'api.md')
+        output = self.resolve(repo)
+        self.assertIn({'code': 'STANDARDS_FILE_UNSAFE', 'file': 'api.md'}, output['problems'])
+        self.assertNotIn('ROUTE_TARGET_MISSING', self.codes(output))
+        self.assertEqual(output['state'], 'unknown')
+
     def test_a_cut_line_input_keeps_a_last_line_that_ended_inside_the_cap(self):
         repo = self.repo('solo', {'AGENTS.md': 'CODING_STANDARDS.md', 'src/CODING_STANDARDS.md': '# S\n'})
         cap = 4 * 1024 * 1024

@@ -10,11 +10,23 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import sys
 from urllib.parse import urlsplit
+
+
+def _load_local_paths():
+    """The redactor and detector shared with review_checks.py, loaded from this directory."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        'peqa_local_paths', Path(__file__).resolve().parent / 'local_paths.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+local_paths = _load_local_paths()
 
 
 MAX_INPUT_BYTES = 2 * 1024 * 1024
@@ -26,13 +38,6 @@ MAX_GITHUB_BODY_CHARS = 65536
 SEVERITIES = ('critical', 'high', 'medium', 'low')
 FINDING_STATUSES = ('open', 'resolved', 'dismissed')
 FINDING_TEXT_FIELDS = ('conditions', 'impact', 'minimal_fix', 'visible_flow', 'adjudication')
-# A path start: after nothing path-like, after a file:// scheme or after a short option glued to it (-I/x).
-LOCAL_PATH_RE = re.compile(r'(?:(?<![\w.:/~-])|(?<=file://)|(?<=(?:^|(?<=\s))-[A-Za-z]))'
-                           r'(?:/(?:Users|home|private|tmp|var/folders|Volumes)/|~/)[^\s`)\]>"\']*')
-# Where a root may start in free text: after no letter, digit, '.', '/', '\\' or '-' (an opening underscore
-# is emphasis), or right after file:// or a short option glued to the path (-I/root, escaped \\-I/root).
-ROOT_START = r'(?:(?<=file://)|(?<=(?:^|(?<=\s))-[A-Za-z])|(?<=(?:^|(?<=\s))\\-[A-Za-z])|(?<![^\W_])(?<![./\\-]))'
-
 MODELS = {
     'astra-6.2': {
         'id': 'astra-6.2',
@@ -101,6 +106,14 @@ BACKEND_RISK_FLAGS = frozenset({
 
 class PlanError(Exception):
     """Fixed error code safe to emit across the CLI boundary."""
+
+
+class UnredactedPathsError(PlanError):
+    """The payload still holds the root or an unallowed local path; `hits` lists them for the caller."""
+
+    def __init__(self, hits):
+        super().__init__('LOCAL_PATH_UNREDACTED')
+        self.hits = hits
 
 
 def normalize_model_id(raw: str | None) -> str | None:
@@ -479,63 +492,19 @@ def extract_diff_right_lines(diff_text: str) -> dict[str, set[int]]:
     return lines_by_path
 
 
-def _local_root_prefixes(local_root: str | None) -> list[str]:
-    """Absolute spellings of the checkout root; a relative root such as `.` is resolved first."""
-    if not local_root or not isinstance(local_root, str):
-        return []
-    prefixes = set()
-    expanded = os.path.expanduser(local_root)  # a literal ~ would otherwise resolve under the cwd
-    for candidate in (os.path.abspath(expanded), os.path.realpath(expanded)):
-        candidate = candidate.rstrip('/')
-        if len(candidate) > 1:
-            prefixes.add(candidate)
-    return sorted(prefixes, key=len, reverse=True)
-
-
-# Characters a Markdown renderer may have escaped with a backslash (review_checks.py render does).
-MARKDOWN_ESCAPED = set('\\`*_{}[]()#+-.!|>')
-
-
-def _root_pattern(prefix: str) -> str:
-    """The root as written, with any whitespace run where it has one and an optional Markdown escape
-    before punctuation, so neither line folding nor a rendered summary can hide it from the match."""
-    parts = []
-    for run in re.findall(r'\s+|\S', prefix):
-        if run.isspace():
-            parts.append(r'\s+')
-        elif run in MARKDOWN_ESCAPED:
-            parts.append(r'\\?' + re.escape(run))
-        else:
-            parts.append(re.escape(run))
-    return ''.join(parts)
-
-
-def _sanitize_local_root(text: str, local_root: str | None) -> str:
-    cleaned = text
-    for prefix in _local_root_prefixes(local_root):
-        # The root must start a path: /app is not the end of src/app or of a URL. It ends at a slash
-        # or where no name character follows; a closing underscore (Markdown emphasis) also ends it,
-        # while /app_old or /app-old do not. Each check allows a Markdown escape.
-        # Before it: no letter or digit (an opening underscore is emphasis), no '.', '/', '\\' or '-'.
-        cleaned = re.sub(ROOT_START + _root_pattern(prefix) +
-                         r'(?:(\\?/)|(?!\\?[A-Za-z0-9-]|\\?_\\?[A-Za-z0-9-]))',
-                         lambda match: '' if match.group(1) else '<repo>', cleaned)
-    return cleaned
-
-
-def _redact_finding(finding: dict, local_root: str | None) -> dict:
-    """A copy whose free text has the local root removed before any formatting.
+def _redact_finding(finding: dict, paths) -> dict:
+    """A copy whose free text has the local root removed, once, before any formatting.
 
     Redacting first keeps the original spelling (double spaces, backticks) visible to the match,
     so neither the whitespace folding of Orca notes nor the code-span fences can hide the root.
+    path and standard.file are validated relative paths and are never rewritten.
     """
     item = dict(finding)
     for key in ('id', 'evidence', *FINDING_TEXT_FIELDS):
         if isinstance(item.get(key), str):
-            item[key] = _sanitize_local_root(item[key], local_root)
+            item[key] = paths.redact(item[key])
     if isinstance(item.get('standard'), dict):
-        # The file is a validated relative path: only the free-text section is redacted.
-        item['standard'] = dict(item['standard'], section=_sanitize_local_root(item['standard']['section'], local_root))
+        item['standard'] = dict(item['standard'], section=paths.redact(item['standard']['section']))
     return item
 
 
@@ -579,13 +548,12 @@ def _rule_text(finding: dict) -> str | None:
     standard = finding.get('standard')
     if not standard:
         return None
-    # Both go as inline code: GitHub renders no link, image, strikethrough or @mention inside it,
-    # and the text stays literal for the local-root redaction that runs on the whole body.
+    # Both go as inline code: GitHub renders no link, image, strikethrough or @mention inside it.
     return f"{_literal(standard['file'])} § {_literal(standard['section'])}"
 
 
 def _literal(text: str) -> str:
-    """Inline code that survives backticks inside the text; spacing is kept for the local-root redaction."""
+    """Inline code that survives backticks inside the text."""
     text = text.replace('\r', ' ').replace('\n', ' ')
     fence = '`' * (max((len(run) for run in re.findall(r'`+', text)), default=0) + 1)
     pad = ' ' if text.startswith('`') or text.endswith('`') else ''
@@ -635,10 +603,15 @@ def build_pr_review_payload(
     language: str = 'es',
     is_public_repo: bool = False,
     local_root: str | None = None,
+    allowed_paths=(),
 ) -> dict:
     """Build a single-call GitHub COMMENT review payload + Orca --note list without double-posting.
 
-    `findings` is a list, or a consolidated report object carrying a `findings` list.
+    `findings` is a list, or a consolidated report object carrying a `findings` list. Their free text
+    is redacted once, before formatting. The summary is published as given: it should be the copy
+    `review_checks.py render --local-root` produced. Every text that would be published is then
+    checked, and the call fails closed with UnredactedPathsError if the root or a local path outside
+    `allowed_paths` is still there.
     """
     pr = parse_pr_url(pr_url)
     if not isinstance(head_sha, str) or not SHA_RE.fullmatch(head_sha.strip()):
@@ -654,6 +627,7 @@ def build_pr_review_payload(
         raise PlanError('FINDINGS_INVALID')
 
     diff_lines = extract_diff_right_lines(diff_text)
+    paths = local_paths.LocalPaths(local_root, allowed_paths)
     inline_comments = []
     orca_notes = []
     out_of_diff = []
@@ -678,16 +652,15 @@ def build_pr_review_payload(
             if dedupe_key in seen_keys:
                 continue
             seen_keys.add(dedupe_key)
-            redacted = _redact_finding(item, local_root)
-            # Fields are redacted before formatting; a final pass catches a root rebuilt across fields.
-            body = _sanitize_local_root(_format_inline_body(redacted, language), local_root)
+            redacted = _redact_finding(item, paths)
+            body = _format_inline_body(redacted, language)
             inline_comments.append({
                 'path': path,
                 'line': line,
                 'side': 'RIGHT',
                 'body': body,
             })
-            note_text = _sanitize_local_root(_format_orca_note_text(redacted), local_root)
+            note_text = _format_orca_note_text(redacted)
             orca_notes.append(f'{path}:{line}:{note_text}')
         else:
             dedupe_key = (fid.strip(), path or '', line or 0)
@@ -696,7 +669,7 @@ def build_pr_review_payload(
             seen_keys.add(dedupe_key)
             out_of_diff.append(item)
 
-    general_body = _sanitize_local_root(summary_markdown.rstrip(), local_root)
+    general_body = summary_markdown.rstrip()
     if out_of_diff:
         es = language == 'es'
         section_title = (
@@ -711,7 +684,7 @@ def build_pr_review_payload(
         )
         bullets = []
         for item in out_of_diff:
-            item = _redact_finding(item, local_root)
+            item = _redact_finding(item, paths)
             location = item.get('path') or ('sin ruta' if es else 'no path')
             if item.get('path') and item.get('line'):
                 location = f"{item['path']}:{item['line']}"
@@ -725,18 +698,19 @@ def build_pr_review_payload(
             if item.get('minimal_fix'):
                 label = 'Corrección mínima' if es else 'Minimal fix'
                 text += f" — {label}: {_one_line(item['minimal_fix'])}"
-            bullets.append(_sanitize_local_root(text, local_root))
+            bullets.append(text)
         general_body = f'{general_body}\n\n{section_title}\n\n{intro}\n\n' + '\n'.join(bullets)
 
     if len(general_body) > MAX_GITHUB_BODY_CHARS:
         raise PlanError('SUMMARY_TOO_LARGE')
     if any(len(comment['body']) > MAX_GITHUB_BODY_CHARS for comment in inline_comments):
         raise PlanError('COMMENT_TOO_LARGE')
-    local_path_hits = []
+    # Fail closed: nothing is returned for publishing while a local path is still in it.
+    hits = []
     for text in [general_body] + [comment['body'] for comment in inline_comments] + orca_notes:
-        for hit in LOCAL_PATH_RE.findall(text):
-            if hit not in local_path_hits and len(local_path_hits) < 20:
-                local_path_hits.append(hit)
+        hits.extend(hit for hit in paths.hits(text) if hit not in hits)
+    if hits:
+        raise UnredactedPathsError(hits[:local_paths.MAX_HITS])
 
     has_exploitable_security = bool(exploitable_ids)
     payload = {
@@ -758,8 +732,6 @@ def build_pr_review_payload(
         'orca_notes': orca_notes,
         'inline_count': len(inline_comments),
         'out_of_diff_count': len(out_of_diff),
-        # Paths that still look local after --local-root; the caller rewrites them before publishing.
-        'local_path_hits': local_path_hits,
         # Findings flagged exploitable that a public repository must receive without exploit detail.
         'redaction_required_ids': exploitable_ids if publish_policy['redact_security_exploits'] else [],
         'policy': publish_policy,
@@ -815,6 +787,8 @@ def main(argv=None) -> int:
         prp.add_argument('--language', choices=('es', 'en'), default='es')
         prp.add_argument('--public-repo', action='store_true')
         prp.add_argument('--local-root', default=None)
+        prp.add_argument('--allow-path', action='append', default=[],
+                         help='Foreign local path the review cites on purpose (repeatable); never the root')
 
         args = parser.parse_args(argv)
         if args.action == 'recommend':
@@ -850,9 +824,14 @@ def main(argv=None) -> int:
                 language=args.language,
                 is_public_repo=args.public_repo,
                 local_root=args.local_root,
+                allowed_paths=args.allow_path,
             )
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
+    except UnredactedPathsError as exc:
+        # Printed locally only: these are the paths to rewrite or allow before publishing.
+        print(json.dumps({'error': str(exc), 'local_path_hits': exc.hits}, ensure_ascii=False), file=sys.stderr)
+        return 2
     except PlanError as exc:
         print(json.dumps({'error': str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 2

@@ -325,7 +325,7 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
         result = self.plan.build_pr_review_payload(
             pr_url=PR_URL,
             head_sha=HEAD_SHA,
-            summary_markdown='# Review consolidado: Cambios requeridos\n\nRevisado en /tmp/workspace.',
+            summary_markdown='# Review consolidado: Cambios requeridos\n\nRevisado en el checkout.',
             findings=findings,
             diff_text=self.sample_diff,
             language='es',
@@ -379,6 +379,15 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
         return self.plan.build_pr_review_payload(
             PR_URL, HEAD_SHA, summary, findings, self.sample_diff if diff is None else diff, **extra)
 
+    def hits(self, findings, **extra):
+        """The local paths that made the payload fail closed, or [] when it was built."""
+        try:
+            self.payload(findings, **extra)
+        except self.plan.UnredactedPathsError as exc:
+            self.assertEqual(str(exc), 'LOCAL_PATH_UNREDACTED')
+            return exc.hits
+        return []
+
     def finding(self, **extra):
         return {'id': 'F1', 'material': True, 'status': 'open', 'evidence': 'Falla.', **extra}
 
@@ -427,16 +436,15 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
         result = self.payload([cited], local_root=root)
         for text in (result['payload']['comments'][0]['body'], *result['orca_notes']):
             self.assertNotIn('/tmp/mi', text)
-        self.assertEqual(result['local_path_hits'], [])
 
-    def test_local_path_hits_also_scan_orca_notes(self):
+    def test_the_detector_also_scans_orca_notes(self):
         original = self.plan._format_inline_body
         self.plan._format_inline_body = lambda finding, language='es': 'cuerpo sin rutas'
         try:
-            result = self.payload([self.finding(path='src/auth.py', line=13, evidence='Ver /Users/ana/x.py')])
+            hits = self.hits([self.finding(path='src/auth.py', line=13, evidence='Ver /Users/ana/x.py')])
         finally:
             self.plan._format_inline_body = original
-        self.assertIn('/Users/ana/x.py', result['local_path_hits'])
+        self.assertEqual(hits, ['/Users/ana/x.py'])
 
     def test_fence_is_computed_after_redacting_a_root_between_backticks(self):
         section = 'Ver `/tmp/r/` y *nada*'  # removing the root joins two backticks into a run of two
@@ -459,11 +467,14 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
             self.assertNotIn('/Volumes/Datos', text)
             self.assertNotIn('mi repo', text)
 
-    def test_root_escaped_by_the_markdown_render_is_still_redacted_in_the_summary(self):
+    def test_the_summary_is_published_as_given_and_an_escaped_root_in_it_fails_closed(self):
+        # K3: the summary is already Markdown, so it is never rewritten; the detector undoes the escapes.
         root = '/Volumes/Datos/proyecto-uno'
         summary = 'Ver /Volumes/Datos/proyecto\\-uno/a\\.txt y `/Volumes/Datos/proyecto-uno`.'
-        body = self.payload([], summary=summary, local_root=root)['payload']['body']
-        self.assertNotIn('proyecto', body)
+        self.assertEqual(self.hits([], summary=summary, local_root=root),
+                         ['/Volumes/Datos/proyecto-uno/a.txt', '/Volumes/Datos/proyecto-uno'])
+        clean = 'Ver a\\.txt y `&lt;repo&gt;` en https://github.com/demo/service\\_/pull/35.'
+        self.assertEqual(self.payload([], summary=clean, local_root='/pull')['payload']['body'], clean)
 
     def test_orca_note_cites_the_rule_as_inline_code(self):
         result = self.payload([self.finding(path='src/auth.py', line=13,
@@ -471,33 +482,34 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
         self.assertIn('§ `*Obligatoria*`', result['orca_notes'][0])
 
     def test_a_short_root_only_matches_where_a_path_starts(self):
-        summary = 'PR https://github.com/demo/app/pull/35, archivo src/app/file.py y ruta /app/x.py.'
-        finding = self.finding(path='src/auth.py', line=13, evidence='Lee src/app/file.py desde /app/data.')
+        summary = 'PR https://github.com/demo/app/pull/35, archivo src/app/file.py.'
+        finding = self.finding(path='src/auth.py', line=13,
+                               evidence='Lee src/app/file.py y https://github.com/demo/app/pull/35 desde /app/data.')
         result = self.payload([finding, dict(finding, id='F2', line=88, path='src/billing.py')],
                               summary=summary, local_root='/app')
-        body = result['payload']['body']
-        self.assertIn('https://github.com/demo/app/pull/35', body)
-        self.assertIn('src/app/file.py', body)
-        self.assertNotIn('/app/x.py', body)
-        for text in (result['payload']['comments'][0]['body'], *result['orca_notes']):
+        for text in (result['payload']['body'], result['payload']['comments'][0]['body'], *result['orca_notes']):
             self.assertIn('src/app/file.py', text)
+            self.assertIn('https://github.com/demo/app/pull/35', text)
             self.assertNotIn('/app/data', text)
 
     def test_root_between_underscores_and_other_volumes_are_caught(self):
         root = '/Volumes/D/mi repo'
         finding = self.finding(path='src/auth.py', line=13, evidence=f'Abrir _{root}_ hoy.')
-        result = self.payload([finding], summary=f'Ver _{root}_ hoy.', local_root=root)
+        result = self.payload([finding, dict(finding, id='F2', line=88, path='src/billing.py')], local_root=root)
         for text in (result['payload']['body'], result['payload']['comments'][0]['body'], *result['orca_notes']):
             self.assertNotIn('/Volumes/D', text)
-        self.assertNotIn('<repo>', self.payload([], summary='Ver /app_old/x.', local_root='/app')['payload']['body'])
-        other = self.payload([], summary='Copia en /Volumes/Otro/x.txt')['local_path_hits']
-        self.assertEqual(other, ['/Volumes/Otro/x.txt'])
+            self.assertIn('_<repo>_', text)
+        self.assertEqual(self.hits([], summary=f'Ver _{root}_ hoy.', local_root=root), [root])
+        self.assertEqual(self.hits([], summary='Ver /app_old/x.', local_root='/app'), [])
+        self.assertEqual(self.hits([], summary='Copia en _/Volumes/Otro/x.txt_'), ['/Volumes/Otro/x.txt'])
 
     def test_a_literal_tilde_root_is_expanded_before_matching(self):
         home = os.path.expanduser('~')
-        summary = f'Ver {home}/proyecto/a.py'
-        body = self.payload([], summary=summary, local_root='~/proyecto')['payload']['body']
-        self.assertNotIn(home, body)
+        finding = self.finding(path='src/auth.py', line=13, evidence=f'Ver {home}/proyecto/a.py y ~/proyecto/b.py')
+        result = self.payload([finding], local_root='~/proyecto')
+        for text in (result['payload']['comments'][0]['body'], *result['orca_notes']):
+            self.assertNotIn(home, text)
+            self.assertIn('Ver a.py y b.py', text)
 
     def test_a_lone_backtick_in_the_evidence_cannot_reopen_the_rule(self):
         finding = self.finding(path='src/auth.py', line=13, evidence='Usa ` sin cerrar',
@@ -514,17 +526,15 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
             with self.subTest(text=text):
                 finding = self.finding(path='src/auth.py', line=13, evidence=text)
                 result = self.payload([finding, dict(finding, id='F2', line=88, path='src/billing.py')],
-                                      summary=text, local_root=root)
+                                      local_root=root)
                 for published in (result['payload']['body'], result['payload']['comments'][0]['body'],
                                   *result['orca_notes']):
                     self.assertNotIn('proyecto-x', published)
-        # L4 still holds: a root that only ends another path or a URL is left alone.
-        body = self.payload([], summary='https://github.com/demo/app/pull/35 y src/app/file.py',
-                            local_root='/app')['payload']['body']
-        self.assertIn('https://github.com/demo/app/pull/35 y src/app/file.py', body)
+                    self.assertTrue('file://<repo>/out/index.html' in published or
+                                    '-I<repo>/inc -L<repo>/lib' in published, published)
 
     def test_detector_sees_local_paths_inside_file_uris_and_short_options(self):
-        hits = self.payload([], summary='Ver file:///Users/ana/x.html y cc -I/Volumes/D/inc')['local_path_hits']
+        hits = self.hits([], summary='Ver file:///Users/ana/x.html y cc -I/Volumes/D/inc')
         self.assertEqual(hits, ['/Users/ana/x.html', '/Volumes/D/inc'])
 
     def test_hunk_content_that_looks_like_a_header_stays_content(self):
@@ -626,21 +636,44 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
         self.assertEqual(sha256['payload']['commit_id'], 'b' * 64)
 
     def test_local_root_never_rewrites_ordinary_text(self):
-        summary = 'Versión 1.2.3 en ./src y a.b.c; ver /work/app/src/x.py, /work/app y /work/app-old/y.py.'
+        text = 'Versión 1.2.3 en ./src y a.b.c; ver /work/app/src/x.py, /work/app y /work/app-old/y.py.'
+        finding = self.finding(path='src/auth.py', line=13, evidence=text)
         for root in ('.', './', '', '/', None):
             with self.subTest(root=root):
-                body = self.payload([], summary=summary, local_root=root)['payload']['body']
-                self.assertEqual(body, summary)
-        body = self.payload([], summary=summary, local_root='/work/app/')['payload']['body']
-        self.assertEqual(body, 'Versión 1.2.3 en ./src y a.b.c; ver src/x.py, <repo> y /work/app-old/y.py.')
+                body = self.payload([finding], summary=text, local_root=root)['payload']['comments'][0]['body']
+                self.assertIn(text, body)
+        body = self.payload([finding], local_root='/work/app/')['payload']['comments'][0]['body']
+        self.assertIn('Versión 1.2.3 en ./src y a.b.c; ver src/x.py, <repo> y /work/app-old/y.py.', body)
 
-    def test_remaining_local_paths_are_reported_for_the_caller_to_fix(self):
-        result = self.payload(
-            [self.finding(path='src/auth.py', line=13, evidence='Traza en /Users/ana/proyecto/log.txt.')],
-            summary='Informe en ~/notas/review.md y https://example.com/home/page; /work/app/x.py limpio.',
-            local_root='/work/app')
-        self.assertEqual(result['local_path_hits'], ['~/notas/review.md', '/Users/ana/proyecto/log.txt.'])
-        self.assertEqual(self.payload([], summary='Sin rutas; ver src/x.py.')['local_path_hits'], [])
+    def test_remaining_local_paths_fail_closed_until_rewritten_or_allowed(self):
+        finding = self.finding(path='src/auth.py', line=13, evidence='Traza en /Users/ana/proyecto/log.txt.')
+        summary = 'Informe en ~/notas/review.md y https://example.com/home/page; /work/app/x.py limpio.'
+        self.assertEqual(self.hits([finding], summary=summary, local_root='/work/app'),
+                         ['/work/app/x.py', '~/notas/review.md', '/Users/ana/proyecto/log.txt'])
+        allowed = ['~/notas/review.md', '/Users/ana/proyecto/log.txt']
+        self.assertEqual(self.hits([finding], summary=summary, allowed_paths=allowed), [])
+        # The root is never allowed, whatever the caller passes.
+        self.assertEqual(self.hits([], summary='Ver /work/app/x.py', local_root='/work/app',
+                                   allowed_paths=['/work/app/x.py', '/work/app']), ['/work/app/x.py'])
+        self.assertEqual(self.hits([], summary='Sin rutas; ver src/x.py.'), [])
+
+    def test_cli_fails_closed_and_prints_the_hits_only_locally(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = {'summary': 'Ver /Users/ana/x.py', 'findings': '[]', 'diff': self.sample_diff}
+            for name, content in files.items():
+                Path(tmp, name).write_text(content, encoding='utf-8')
+            args = [sys.executable, '-I', str(SCRIPT), 'pr-review-payload', '--pr-url', PR_URL, '--head', HEAD_SHA,
+                    '--summary-file', str(Path(tmp, 'summary')), '--findings-file', str(Path(tmp, 'findings')),
+                    '--diff-file', str(Path(tmp, 'diff'))]
+            failed = subprocess.run(args, capture_output=True, text=True, timeout=30)
+            self.assertEqual(failed.returncode, 2)
+            self.assertEqual(failed.stdout, '')
+            self.assertEqual(json.loads(failed.stderr),
+                             {'error': 'LOCAL_PATH_UNREDACTED', 'local_path_hits': ['/Users/ana/x.py']})
+            allowed = subprocess.run(args + ['--allow-path', '/Users/ana/x.py'], capture_output=True, text=True,
+                                     timeout=30)
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            self.assertNotIn('local_path_hits', json.loads(allowed.stdout))
 
     def test_github_size_limits_fail_before_publishing(self):
         limit = self.plan.MAX_GITHUB_BODY_CHARS

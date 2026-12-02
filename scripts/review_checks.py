@@ -28,7 +28,9 @@ must match the latest pass (CR n/3, or CR n/3+ beyond the guide); a PR-shaped
 pr_url the ledger helper cannot normalize is rejected. render adds each extra
 pass's reason, requester and provenance from the ledger, redacted like every
 field, or says the budget was not checked against a ledger. requester is a caller-confirmed name or null, never
-inferred. Use `template` to obtain a complete incomplete-review document with
+inferred. render --local-root is the publishable copy: the root is removed from every free-text field before
+escaping (skills/revisa/scripts/local_paths.py, shared with review_plan.py) and the rendered text fails closed
+with LOCAL_PATH_UNREDACTED if the root or a foreign local path not given with --allow-path is left. Use `template` to obtain a complete incomplete-review document with
 live scope.
 
 No commands from reports are executed. No remote services, Git writes, hooks,
@@ -93,23 +95,43 @@ NOFOLLOW = os.O_NOFOLLOW
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW
 
 
-BUDGET_SCRIPT = Path(__file__).resolve().parents[1] / 'skills/revisa/scripts/review_budget.py'
-_budget_module = None
+REVISA_SCRIPTS = Path(__file__).resolve().parents[1] / 'skills/revisa/scripts'
+BUDGET_SCRIPT = REVISA_SCRIPTS / 'review_budget.py'
+LOCAL_PATHS_SCRIPT = REVISA_SCRIPTS / 'local_paths.py'
+_modules = {}
+
+
+def _load(name, path):
+    if name not in _modules:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _modules[name] = module
+    return _modules[name]
 
 
 def _budget():
-    global _budget_module
-    if _budget_module is None:
-        import importlib.util
-        spec = importlib.util.spec_from_file_location('peqa_review_budget', BUDGET_SCRIPT)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        _budget_module = module
-    return _budget_module
+    return _load('peqa_review_budget', BUDGET_SCRIPT)
+
+
+def _local_paths():
+    """The redactor and detector shared with review_plan.py."""
+    return _load('peqa_local_paths', LOCAL_PATHS_SCRIPT)
 
 
 class CheckError(Exception):
     """Only fixed codes cross the CLI boundary; raw paths/errors never do."""
+
+
+class UnredactedPathsError(CheckError):
+    """The publishable render still holds the root or an unallowed local path.
+
+    The paths go to the local caller only, so it can rewrite or allow them; nothing is published."""
+
+    def __init__(self, hits):
+        super().__init__('LOCAL_PATH_UNREDACTED')
+        self.hits = hits
 
 
 class _Budget:
@@ -663,7 +685,7 @@ def _budget_mismatch(trace, history, repo):
     return any(plus != (number > budget.LIMIT) for number, _, plus in labels)
 
 
-def _budget_note(history, es, local_root=None):
+def _budget_note(history, es, paths=None):
     """Ledger facts appended to the Budget header: each extra pass's decision, or that nothing was checked.
 
     Ledger text is redacted before escaping, like every report field, so a local path never reaches
@@ -675,7 +697,7 @@ def _budget_note(history, es, local_root=None):
     for number, item in enumerate(history[1]['passes'], 1):
         if number <= budget.LIMIT:
             continue
-        item = _redact_root({key: item.get(key) for key in ('reason', 'requested_by', 'merged_from')}, local_root)
+        item = _redact_root({key: item.get(key) for key in ('reason', 'requested_by', 'merged_from')}, paths)
         reason = item['reason'] or ('sin motivo registrado' if es else 'no recorded reason')
         requester = item['requested_by'] or ('sin solicitante registrado' if es else 'no recorded requester')
         text = (_escape(budget.label(number)) + (' supera la guía de ' if es else ' exceeds the guide of ') +
@@ -908,36 +930,31 @@ def _header_model_summary(trace, es):
     return '; '.join(_escape(item) for item in trace['models'])
 
 
-# Fields the validator already holds to a PR URL or a path relative to the checkout.
-VALIDATED_LOCATIONS = ('pr_url', 'path', 'file', 'cwd')
+# Fields the validator already holds to a path relative to the checkout; pr_url only when SAFE_PR_URL holds.
+VALIDATED_LOCATIONS = ('path', 'file', 'cwd')
 
 
-def _redact_root(value, local_root):
-    """Every string in the record with the checkout root removed, before any Markdown escape.
+def _validated_location(key, item):
+    if key == 'pr_url':
+        return isinstance(item, str) and bool(SAFE_PR_URL.fullmatch(item))
+    return key in VALIDATED_LOCATIONS
 
-    Escaping first would put backslashes inside the root (`proyecto\\-uno`) and a later redaction of
-    the rendered text would no longer find it. Whitespace in the root matches any whitespace run.
+
+def _redact_root(value, paths):
+    """Every free-text string in the record with the checkout root removed, before any Markdown escape.
+
+    Escaping first would put backslashes or entities inside the root (`proyecto\\-uno`, `A&amp;B`).
+    Validated locations are left as they are: rewriting them could only corrupt them. A pr_url that is
+    not a PR URL is free text like any other.
     """
-    if not local_root:
+    if paths is None:
         return value
-    expanded = os.path.expanduser(local_root)  # a literal ~ would otherwise resolve under the cwd
-    prefixes = sorted({candidate.rstrip('/') for candidate in (os.path.abspath(expanded), os.path.realpath(expanded))
-                       if len(candidate.rstrip('/')) > 1}, key=len, reverse=True)
-    # The root must start a path (not the end of src/app or of a URL), and it ends at a slash or where
-    # no name character follows; a closing underscore also ends it, while /app_old does not.
-    # Also right after file:// or a short option glued to the path (-I/root), where '/' or a letter precede it.
-    start = r'(?:(?<=file://)|(?<=(?:^|(?<=\s))-[A-Za-z])|(?<![^\W_])(?<![./-]))'
-    patterns = [re.compile(start +
-                           ''.join(r'\s+' if run.isspace() else re.escape(run) for run in re.findall(r'\s+|\S', prefix))
-                           + r'(?:(/)|(?![A-Za-z0-9-]|_[A-Za-z0-9-]))') for prefix in prefixes]
 
     def clean(item, key=None):
-        if key in VALIDATED_LOCATIONS:
-            return item  # the PR URL and relative paths were validated; redacting could only corrupt them
-        if isinstance(item, str):
-            for pattern in patterns:
-                item = pattern.sub(lambda match: '' if match.group(1) else '<repo>', item)
+        if _validated_location(key, item):
             return item
+        if isinstance(item, str):
+            return paths.redact(item)
         if isinstance(item, list):
             return [clean(entry) for entry in item]
         if isinstance(item, dict):
@@ -946,15 +963,18 @@ def _redact_root(value, local_root):
     return clean(value)
 
 
-def render_report(report, repo, language=None, local_root=None):
+def render_report(report, repo, language=None, local_root=None, allowed_paths=()):
     """Produce Markdown only after validation; never execute reported commands.
 
-    With local_root, the publishable copy: the root is removed from every field before rendering.
+    With local_root, the publishable copy: the root is removed from every free-text field before
+    rendering, and the rendered text fails closed (UnredactedPathsError) if the root or a local path
+    outside allowed_paths is still in it.
     """
     validation = validate_report(report, repo)
     if not validation['valid']:
         raise CheckError(','.join(validation['errors']))
-    report = _redact_root(report, local_root)
+    paths = _local_paths().LocalPaths(local_root, allowed_paths) if local_root else None
+    report = _redact_root(report, paths)
     language = language or report['language']
     if language not in ('es', 'en'):
         raise CheckError('LANGUAGE_INVALID')
@@ -987,7 +1007,7 @@ def render_report(report, repo, language=None, local_root=None):
     elif head_ref:
         rev_text = ' (HEAD ' + _code(head_ref) + ')'
     cr_text = ', '.join(_escape(value) for value in trace['cr']) if trace['cr'] else ('No registrado' if es else 'Not recorded')
-    cr_text += _budget_note(_budget_history(trace, repo), es, local_root)
+    cr_text += _budget_note(_budget_history(trace, repo), es, paths)
     lines = ['# ' + ('Review consolidado: ' if es else 'Consolidated review: ') + names[report['recommendation']],
              '', attribution, '',
              '**' + ('Mínimos del cambio' if es else 'Change minimums') + ':** ' + states[report['minimums']],
@@ -1101,7 +1121,11 @@ def render_report(report, repo, language=None, local_root=None):
                        'The snapshot excludes Git-ignored files and external repositories. ') +
                       ('El validador comprueba estructura, coherencia y vigencia del alcance; no ejecuta las pruebas declaradas ni certifica su calidad, seguridad o una aprobación humana.' if es else
                        'The validator checks structure, consistency and current scope; it does not execute declared tests or certify their quality, security or human approval.'), ''])
-    return '\n'.join(lines)
+    output = '\n'.join(lines)
+    hits = paths.hits(output) if paths else []
+    if hits:
+        raise UnredactedPathsError(hits)
+    return output
 
 
 class _Parser(argparse.ArgumentParser):
@@ -1117,7 +1141,11 @@ def main(argv=None):
         parser.add_argument('--report')
         parser.add_argument('--language', choices=('es', 'en'))
         parser.add_argument('--depth', choices=DEPTHS, default='deep')
-        parser.add_argument('--local-root', help='render: remove this checkout root from every field first')
+        parser.add_argument('--local-root', help='render: remove this checkout root from every free-text field '
+                                                  'first and fail if a local path is left')
+        parser.add_argument('--allow-path', action='append', default=[],
+                            help='render --local-root: a foreign local path the report cites on purpose '
+                                 '(repeatable); never the root')
         args = parser.parse_args(argv)
         if args.action in ('validate', 'render') and not args.report:
             raise CheckError('REPORT_REQUIRED')
@@ -1128,11 +1156,14 @@ def main(argv=None):
         else:
             report = load_report(args.report)
             if args.action == 'render':
-                print(render_report(report, args.repo, args.language, args.local_root), end='')
+                print(render_report(report, args.repo, args.language, args.local_root, args.allow_path), end='')
                 return 0
             output = validate_report(report, args.repo)
         print(json.dumps(output, ensure_ascii=True, sort_keys=True))
         return 2 if type(output) is dict and output.get('valid') is False else 0
+    except UnredactedPathsError as exc:
+        print(json.dumps({'valid': False, 'errors': [str(exc)], 'local_path_hits': exc.hits}))
+        return 2
     except CheckError as exc:
         print(json.dumps({'valid': False, 'errors': str(exc).split(',')}))
         return 2
