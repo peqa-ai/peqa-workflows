@@ -80,6 +80,12 @@ CASES = [
      'Ver file://localhost{repo}/x', ['/app/x']),
     ('Q4 el destino del enlace siguiente no es parte de la URL', '/app',
      '[a](https://example.org/)[b](/app/x)', '[a](https://example.org/)[b](x)', ['/app/x']),
+    ('Q10 autoridad IPv6 en la URL', '/app', '[a](https://[2001:db8::1]/x?next=/app/help)',
+     '[a](https://[2001:db8::1]/x?next=/app/help)', []),
+    ('Q10 paréntesis equilibrados en la URL', '/app', '[a](https://e.org/wiki/A_(b)?next=/app/help)',
+     '[a](https://e.org/wiki/A_(b)?next=/app/help)', []),
+    ('Q10 el comando siguiente no es parte de la URL', '/app', 'curl https://example.org/health;/app/bin/run',
+     'curl https://example.org/health;bin/run', ['/app/bin/run']),
     ('Fin de frase y delimitadores', '/work/app', 'Ver (/work/app), "/work/app" y `/work/app`.',
      'Ver ({repo}), "{repo}" y `{repo}`.', ['/work/app']),
 ]
@@ -191,6 +197,10 @@ class LocalPathTableTests(unittest.TestCase):
         self.assertEqual(paths.hits('Ver /tmp/Revisión móvil/antes.png/x'), ['/tmp/Revisión'])
         self.assertEqual(self.paths.LocalPaths(allowed=['/tmp/a']).hits('Ver /tmp/a, /tmp/a/b y /tmp/a.'),
                          ['/tmp/a/b'])
+        # Q11: inside a delimited citation, a short allowed path does not cover a longer name.
+        short = self.paths.LocalPaths(allowed=['/tmp/manual'])
+        self.assertEqual(short.hits('Ver `/tmp/manual final.md` y "/tmp/manual final.md"'), ['/tmp/manual'])
+        self.assertEqual(short.hits('Ver `/tmp/manual`, "/tmp/manual", (/tmp/manual) y _/tmp/manual_.'), [])
 
     def test_file_uris_are_local_whatever_their_first_directory(self):
         # P2: the catalog does not limit a file:// URI; a remote URL with the same path is not local.

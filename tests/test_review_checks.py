@@ -388,6 +388,11 @@ class ReviewChecksTests(unittest.TestCase):
         for root in ('', '/'):
             empty = self.cli('render', '--language', 'es', '--local-root', root, report=report, ok=False)
             self.assertEqual((empty.stdout, json.loads(empty.stderr)['errors']), ('', ['LOCAL_ROOT_INVALID']))
+        # Q8: a bad argument of the same publishable render also leaves stdout empty; validate keeps stdout.
+        bad = self.cli('render', '--local-root', str(self.repo), '--language', 'fr', report=report, ok=False)
+        self.assertEqual((bad.stdout, json.loads(bad.stderr)['errors']), ('', ['ARGUMENTS_INVALID']))
+        plain = self.cli('validate', '--language', 'fr', report=report, ok=False)
+        self.assertEqual(json.loads(plain.stdout)['errors'], ['ARGUMENTS_INVALID'])
         allowed = self.cli('render', '--language', 'es', '--local-root', str(self.repo),
                            '--allow-path', '/Users/ana/captura.png', '--allow-path', '/Volumes/Otro/x.md',
                            report=report).stdout

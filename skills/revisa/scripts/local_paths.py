@@ -27,9 +27,10 @@ glued to the word before it (`x>/p`). Anything else before the slash means the
 slash continues something else: a URL path (github.com/demo/app), a relative
 path (src/app, src\\/app) or a word (c++/app, service_/pull).
 
-Remote URLs. From a scheme other than `file://` to the first whitespace or
-one of `) ] < > " ' ` |` (https://host/?next=/app/x), a root that lies wholly
-inside is part of the URL and is neither rewritten nor reported. The foreign
+Remote URLs. From a scheme other than `file://` to the first whitespace, one of
+`< > " ' ` | ;`, or a `)` or `]` the URL did not open (https://host/?next=/app/x),
+a root that lies wholly inside is part of the URL and is neither rewritten nor
+reported. Balanced parentheses and brackets belong to the URL. The foreign
 prefixes below are still reported there.
 
 Where the root ends. At `/`, the end of the text, whitespace, one of
@@ -51,11 +52,14 @@ whitespace run, so line folding cannot hide it.
 Foreign local paths. A path start followed by /Users/, /home/, /private/,
 /tmp/, /var/folders/, /Volumes/ or ~/, and any absolute path after `file://`.
 A caller may allow a foreign path it cites on purpose by its exact spelling,
-which does not cover its descendants; the root is never allowed.
+which does not cover its descendants nor, inside backticks, quotes or
+parentheses, a longer name; the root is never allowed.
 
 Known limit. The final check reads the published text, so a validated relative
 path whose name holds an opener or a redirection followed by the root (a file
-named `docs/x >/app/y`) makes it fail closed rather than pass.
+named `docs/x >/app/y`) makes it fail closed rather than pass, and the same
+name written as free text is rewritten as if the operator were a redirection.
+An apostrophe ends a remote URL.
 """
 from __future__ import annotations
 
@@ -88,8 +92,10 @@ _FOREIGN = re.compile(_LEAD + '(?P<path>(?:/(?:' + '|'.join(re.escape(p) for p i
                       + _NAME + '*)')
 _FILE_URI = re.compile(_ANCHOR + '[_*]*(?i:file)://(?i:localhost)?(?P<path>/' + _NAME + '*)')
 _REMOTE_SCHEME = re.compile(r'(?i)(?<![A-Za-z0-9+.-])(?!file://)[a-z][a-z0-9+.-]*://')
-# A remote URL ends at whitespace or where Markdown or prose closes it, not at the next link.
-_URL_END = re.compile('[\\s' + re.escape(')]<>"\'`|') + ']|$')
+# A remote URL ends at whitespace, a quote, a shell separator, or a ) or ] it did not open itself
+# (balanced ones belong to it: a path with parentheses, an IPv6 authority).
+_URL_STOP = re.compile('[\\s' + re.escape('()[]<>"\'`|;') + ']')
+_DELIMITED = {'`': '`', '"': '"', "'": "'", '(': ')', '<': '>', '[': ']'}
 # An allowed path ends like a name ends; a slash would continue it into a descendant.
 _ALLOWED_END = re.compile('$|' + _CLOSE_CLASS + '|[' + re.escape(TRAILING) + ']+(?:$|' + _CLOSE_CLASS + ')')
 
@@ -131,8 +137,24 @@ def _remote_spans(text: str) -> list[tuple[int, int]]:
     for match in _REMOTE_SCHEME.finditer(text):
         if spans and match.start() < spans[-1][1]:
             continue  # a URL inside the query of another: already covered
-        spans.append((match.start(), _URL_END.search(text, match.end()).start()))
+        spans.append((match.start(), _url_end(text, match.end())))
     return spans
+
+
+def _url_end(text: str, position: int) -> int:
+    depth = {'(': 0, '[': 0}
+    while True:
+        stop = _URL_STOP.search(text, position)
+        if stop is None:
+            return len(text)
+        char = stop.group()
+        if char in depth:
+            depth[char] += 1
+        elif char in ')]' and depth['(' if char == ')' else '['] > 0:
+            depth['(' if char == ')' else '['] -= 1
+        else:
+            return stop.start()
+        position = stop.end()
 
 
 def _inside(spans, start, end):
@@ -181,10 +203,21 @@ class LocalPaths:
             last = match.end()
         return ''.join(parts) + text[last:]
 
-    def _allowed_at(self, text, position):
-        """The allowed path written at position, ending where a path ends, or None."""
+    def _allowed_at(self, text, position, lead):
+        """The allowed path written at position, ending where that citation ends, or None.
+
+        Inside backticks, quotes, parentheses or brackets the citation ends at its closer, so a short
+        allowed path does not cover a longer name with a space (`/tmp/manual final.md`).
+        """
+        closer = _DELIMITED.get(text[lead - 1]) if lead > 0 else None
         for item in self.allowed:
-            if text.startswith(item, position) and _ALLOWED_END.match(text, position + len(item)):
+            if not text.startswith(item, position):
+                continue
+            after = position + len(item)
+            if closer is not None:
+                if re.match('[_*]*' + re.escape(closer), text[after:after + 64]):
+                    return item
+            elif _ALLOWED_END.match(text, after):
                 return item
         return None
 
@@ -210,7 +243,7 @@ class LocalPaths:
         for pattern in (_FOREIGN, _FILE_URI):
             for match in pattern.finditer(text):
                 position = match.start('path')
-                if position in starts or self._allowed_at(text, position):
+                if position in starts or self._allowed_at(text, position, match.start()):
                     continue
                 starts.add(position)
                 if add(match.group('path').rstrip(TRAILING)):
