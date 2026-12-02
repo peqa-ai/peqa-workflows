@@ -580,18 +580,19 @@ def _format_inline_body(finding: dict, language: str = 'es') -> str:
 
 
 def _format_orca_note_text(finding: dict) -> str:
-    fid = finding['id'].replace('`', '\\`')  # a label: a backtick in it must not open a code span
+    fid = _one_line(finding['id'].replace('`', '\\`'))  # a label: a backtick must not open a code span
     severity = finding.get('severity')
     text = f'[{fid}' + (f'/{severity}' if severity else '') + '] '
     if finding.get('standard'):
-        # Orca publishes each note as a GitHub inline comment: the rule goes as folded inline code, and
-        # before the evidence, so a lone backtick in free text cannot pair with its fences.
+        # Orca publishes each note as a GitHub inline comment: the rule goes as inline code, and before
+        # the evidence, so a lone backtick in free text cannot pair with its fences. Only free text is
+        # folded: the file is a validated path, and folding its spaces could name another file.
         standard = finding['standard']
-        text += f"Rule: {_literal(_one_line(standard['file']))} § {_literal(_one_line(standard['section']))}. "
-    text += finding['evidence'].strip()
+        text += f"Rule: {_literal(standard['file'])} § {_literal(_one_line(standard['section']))}. "
+    text += _one_line(finding['evidence'])
     if finding.get('minimal_fix'):
-        text += ' Fix: ' + finding['minimal_fix'].strip()
-    return _one_line(text)
+        text += ' Fix: ' + _one_line(finding['minimal_fix'])
+    return text
 
 
 def build_pr_review_payload(

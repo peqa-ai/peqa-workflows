@@ -397,10 +397,11 @@ class ReviewChecksTests(unittest.TestCase):
         # a value that reads "render" does not.
         for args, channel in ((['render', '--repo', '.', '--local-r', '/app'], 'stderr'),
                               (['validate', '--repo', 'render', '--local-root', '/app'], 'stdout'),
-                              (['--langauge', 'es', 'render', '--repo', '.', '--local-root', '/app'], 'stderr')):
+                              (['--langauge', 'es', 'render', '--repo', '.', '--local-root', '/app'], 'stderr'),
+                              (['render', '--repo', '.', '--local', '/app', '--verbose'], 'stderr')):
             result = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,
                                     timeout=20, cwd=self.repo)
-            expected = ['ARGUMENTS_INVALID'] if args[0].startswith('--') else ['REPORT_REQUIRED']
+            expected = ['ARGUMENTS_INVALID'] if args[0].startswith('--') or '--verbose' in args else ['REPORT_REQUIRED']
             self.assertEqual(json.loads(getattr(result, channel))['errors'], expected, args)
             self.assertEqual(getattr(result, 'stdout' if channel == 'stderr' else 'stderr'), '')
         allowed = self.cli('render', '--language', 'es', '--local-root', str(self.repo),

@@ -64,7 +64,12 @@ exception is a PR URL (https://host/owner/repo/pull/n). The detector reports any
 such occurrence, so a way of writing a path these rules do not know cannot hide
 a long root. The cost: a sibling directory that starts with the root's name
 (/home/ana/repoX) is rewritten too. A short root (/app, /work/app) keeps only the
-start rule, and its limits above stay.
+start rule, and its limits above stay. For a long root, the detector also
+looks in the text as other encodings would show it: percent and `+` (a URL
+query value with `%2F`), Git's octal quoting of non-ASCII names, JSON's
+`\\/` and `\\uXXXX`, HTML entities and Markdown escapes. It does not need to know
+where such a form sits to fail closed; the redactor only covers the forms
+listed above, so any other one blocks the publication instead of leaking.
 
 Foreign local paths. A path start followed by /Users/, /home/, /private/,
 /tmp/, /var/folders/, /Volumes/ or ~/, and any absolute path after a local URI.
@@ -84,7 +89,7 @@ from bisect import bisect_right
 import html
 import os
 import re
-from urllib.parse import quote
+from urllib.parse import quote, unquote_plus
 
 
 PLACEHOLDER = '{repo}'
@@ -108,7 +113,7 @@ _REDIRECT = '[0-9&]?>>?'
 # SQLite dialects (four slashes for an absolute path: sqlite:////abs/db) and any other scheme with an
 # empty authority and an absolute path (file:///abs, git+file:///abs, unix:///abs).
 _LOCAL_URI = ('(?i:file://localhost|vscode(?:-insiders)?://file|sqlite(?:\\+[a-z0-9]+)?:///(?=/)'
-              '|(?!sqlite)[a-z][a-z0-9+.-]*://(?=/))')
+              '|(?!sqlite(?:\\+[a-z0-9]+)?://)[a-z][a-z0-9+.-]*://(?=/))')
 # After a start: emphasis, then a local URI, a short option (also as Markdown escaped it, \-I) or a
 # redirection. A redirection also opens a path glued to a word (x>/p).
 _LEAD = ('(?:' + _ANCHOR + '(?P<emph>[_*]*)'
@@ -171,10 +176,22 @@ def _pattern(spellings) -> str:
 
 
 def _outside_pr_urls(text, matches):
+    """The matches not wholly inside a PR URL; one that runs past the URL is not protected by it."""
     spans = [match.span() for match in _PR_URL.finditer(text)]
     for match in matches:
-        if not any(start <= match.start() < end for start, end in spans):
+        if not any(start <= match.start() and match.end() <= end for start, end in spans):
             yield match
+
+
+def _decoded(text: str) -> list[str]:
+    """The text as other encodings would show it, for the long-root check only: percent and + (URL
+    query values, %2F included), Git's octal quoting of non-ASCII names, and JSON's \\uXXXX. Markdown
+    escapes (JSON's \\/ among them) and HTML entities are undone by plain_text before this."""
+    url = unquote_plus(text)
+    git = re.sub(r'(?:\\[0-3][0-7]{2})+',
+                 lambda m: bytes(int(o, 8) for o in m.group().split('\\')[1:]).decode('utf-8', 'replace'), text)
+    json_text = re.sub(r'\\u([0-9a-fA-F]{4})', lambda m: chr(int(m.group(1), 16)), text)
+    return [url, git, json_text, unquote_plus(json_text), unquote_plus(git)]
 
 
 def plain_text(text: str) -> str:
@@ -215,21 +232,39 @@ def _url_end(text: str, position: int, in_link: bool = False) -> int:
         position = stop.end()
 
 
+def _run_before(text: str, end: int) -> str:
+    start = end
+    while start > 0 and text[start - 1] == '`':
+        start -= 1
+    return text[start:end]
+
+
 def _citation_closer(text: str, lead: int):
     """The closer of the delimited citation a path at lead belongs to, or None when it is not delimited."""
     if lead <= 0:
         return None
+    for end in (lead, lead - 1):  # right before the path, or before a code span's padding space
+        if end == lead - 1 and text[end:lead] != ' ':
+            continue
+        if end > 0 and text[end - 1] == '`':
+            return _run_before(text, end)  # a code span closes with a run of the same length
     if text[lead - 1] in _DELIMITED:
         return _DELIMITED[text[lead - 1]]
-    if text[lead - 1] == ' ' and lead > 1 and text[lead - 2] == '`':
-        return '`'  # a code span padded with a space
     start = lead
     while start > 0 and lead - start < 256 and not text[start - 1].isspace():
         start -= 1
     # The innermost delimiter still open in the word: `"--file=/x"` closes at the quote, and a code
     # span already closed before = (`VAR`=/x) does not count.
     prefix, best, closer = text[start:lead], -1, None
+    runs = {}
+    for run in re.finditer('`+', prefix):
+        runs.setdefault(len(run.group()), []).append(run.start())
+    for length, positions in runs.items():  # a code span opened by a run still open in the word
+        if len(positions) % 2 == 1 and positions[-1] > best:
+            best, closer = positions[-1], '`' * length
     for opener, close in _DELIMITED.items():
+        if opener == '`':
+            continue
         if opener in _SYMMETRIC:
             is_open = prefix.count(opener) % 2 == 1
         else:
@@ -312,9 +347,10 @@ class LocalPaths:
             after = position + len(item)
             if closer is not None:
                 tail = text[after:after + 64]
-                padding = ' ?' if closer == '`' else ''  # a padded code span closes after a space
-                if re.match('[_*]*' + padding + re.escape(closer), tail) or (
-                        link and _LINK_TITLE.match(tail)):
+                padding = ' ?' if closer.startswith('`') else ''  # a padded code span closes after a space
+                exact = '(?!`)' if closer.startswith('`') else ''
+                if re.match('[_*]*' + padding + re.escape(closer) + exact, tail) or (
+                        link and _LINK_TITLE.match(text, after)):
                     return item
             elif _ALLOWED_END.match(text, after):
                 return item
@@ -344,6 +380,13 @@ class LocalPaths:
                 starts.add(match.start())
                 if add((match.group() + _TOKEN.match(text, match.end()).group()).rstrip(TRAILING)):
                     return found
+            # Fail closed on a long root written in another encoding; where it sits does not matter.
+            for variant in _decoded(text):
+                if variant == text:
+                    continue
+                for match in _outside_pr_urls(variant, self._anywhere.finditer(variant)):
+                    if add((match.group() + _TOKEN.match(variant, match.end()).group()).rstrip(TRAILING)):
+                        return found
         for pattern in (_FOREIGN, _FILE_URI):
             for match in pattern.finditer(text):
                 position = match.start('path')

@@ -476,6 +476,16 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
         clean = 'Ver a\\.txt y `{repo}` en https://github.com/demo/service\\_/pull/35.'
         self.assertEqual(self.payload([], summary=clean, local_root='/pull')['payload']['body'], clean)
 
+    def test_orca_note_keeps_the_validated_standards_file_as_written(self):
+        # CR6 S5: folding the spaces of standard.file could name another existing file.
+        finding = self.finding(path='src/auth.py', line=13, evidence='Falla\n  en dos líneas.',
+                               standard={'file': 'docs/mi  norma.md', 'section': 'Sección\n  partida'})
+        note = self.payload([finding])['orca_notes'][0]
+        self.assertIn('`docs/mi  norma.md`', note)
+        self.assertIn('§ `Sección partida`', note)
+        self.assertIn('Falla en dos líneas.', note)
+        self.assertNotIn('\n', note)
+
     def test_orca_note_cites_the_rule_as_inline_code(self):
         result = self.payload([self.finding(path='src/auth.py', line=13,
                                             standard={'file': 'a/CODING_STANDARDS.md', 'section': '*Obligatoria*'})])

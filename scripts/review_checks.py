@@ -1156,9 +1156,10 @@ def _publishable(argv):
         known, extra = lenient.parse_known_args(argv)
     except (ValueError, TypeError):
         return words
-    if extra or known.action not in ('snapshot', 'validate', 'render', 'template'):
+    if known.action not in ('snapshot', 'validate', 'render', 'template'):
         return words  # an unknown option took the action's place: the parse is inconclusive
-    return known.action == 'render' and known.local_root is not None
+    # Leftover options do not undo what was recognised (`render --local /app --verbose`).
+    return (known.action == 'render' and known.local_root is not None) or (bool(extra) and words)
 
 
 def main(argv=None):

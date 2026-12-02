@@ -101,9 +101,14 @@ CASES = [
     ('Raíz larga pegada a una palabra', '/Users/ana/mi repo', 'Ver x/Users/ana/mi repo/y', 'Ver x{repo}/y',
      ['/Users/ana/mi repo/y']),
     ('Raíz larga dentro de una URL remota, codificada', '/Users/ana/mi repo',
-     'https://e.org/?p=/Users/ana/mi%20repo/x', 'https://e.org/?p={repo}/x', ['/Users/ana/mi%20repo/x']),
+     'https://e.org/?p=/Users/ana/mi%20repo/x', 'https://e.org/?p={repo}/x',
+     ['/Users/ana/mi%20repo/x', '/Users/ana/mi repo/x']),
     ('Raíz larga tras un esquema desconocido', '/home/ana/repo', 'Ver unknown:/home/ana/repo/z y git@h:/home/ana/repo',
      'Ver unknown:z y git@h:{repo}', ['/home/ana/repo/z', '/home/ana/repo']),
+    ('CR6 S1 esquema sqlite3 de golang-migrate', '/app', 'migrate -database sqlite3:///app/x.db up',
+     'migrate -database sqlite3://{repo}/x.db up', ['/app/x.db']),
+    ('CR6 S3 ruta larga pegada a la URL del PR', '/home/ana/repo', 'https://github.com/o/r/pull/3/home/ana/repo/x',
+     'https://github.com/o/r/pull/3{repo}/x', ['/home/ana/repo/x']),
     ('Fin de frase y delimitadores', '/work/app', 'Ver (/work/app), "/work/app" y `/work/app`.',
      'Ver ({repo}), "{repo}" y `{repo}`.', ['/work/app']),
 ]
@@ -197,6 +202,18 @@ class LocalPathTableTests(unittest.TestCase):
         # A short root keeps the start rule: /app inside a word is another path.
         self.assertEqual(self.paths.LocalPaths('/app').redact('x/app/y'), 'x/app/y')
 
+    def test_a_long_root_in_another_encoding_fails_closed(self):
+        # CR6 S2 and S4, and the rest of that family: the detector looks in decoded forms of the text.
+        paths = self.paths.LocalPaths('/home/ana/repo')
+        self.assertEqual(paths.hits('https://slidev.example/?file=%2Fhome%2Fana%2Frepo%2Fslides.md'),
+                         ['/home/ana/repo/slides.md'])
+        self.assertEqual(paths.hits('https://x.example/?q=+%2Fhome%2Fana%2Frepo'), ['/home/ana/repo'])
+        self.assertEqual(paths.hits('{"p": "\\u002fhome\\u002fana\\u002frepo"}'), ['/home/ana/repo'])
+        self.assertEqual(paths.hits('JSON \\/home\\/ana\\/repo\\/x'), ['/home/ana/repo/x'])
+        accented = self.paths.LocalPaths('/home/ana/réseau')
+        self.assertEqual(accented.hits('+++ "b/home/ana/r\\303\\251seau/x.txt"'), ['/home/ana/réseau/x.txt'])
+        self.assertEqual(paths.hits('PR https://github.com/o/r/pull/3, 100% de las pruebas y a+b.'), [])
+
     def test_the_macos_alias_follows_the_system(self):
         # P8 and Q7: /tmp/ck is the root only where the system makes it /private/tmp/ck.
         paths = self.paths.LocalPaths('/private/tmp/ck')
@@ -242,6 +259,11 @@ class LocalPathTableTests(unittest.TestCase):
         self.assertEqual(short.hits('Ver (/tmp/manual (copia).pdf)'), ['/tmp/manual'])
         # CR5 R9: the innermost open delimiter closes the citation; a code span closed before = does not.
         self.assertEqual(short.hits('`"--file=/tmp/manual"` y `VAR`=/tmp/manual y “/tmp/manual”'), [])
+        # CR6 S6: a code span opened with two backticks closes with two.
+        self.assertEqual(short.hits('Ver ``/tmp/manual final.md``'), ['/tmp/manual'])
+        self.assertEqual(short.hits('Ver ``/tmp/manual`` y `` /tmp/manual ``'), [])
+        # CR6 S7: a long link title is read whole.
+        self.assertEqual(short.hits('[guía](/tmp/manual "' + 'Título descriptivo ' * 6 + '")'), [])
 
     def test_file_uris_are_local_whatever_their_first_directory(self):
         # P2: the catalog does not limit a file:// URI; a remote URL with the same path is not local.
@@ -252,6 +274,8 @@ class LocalPathTableTests(unittest.TestCase):
         local = self.paths.LocalPaths().hits('sqlite:////srv/x.db, vscode://file/srv/y.py:3, sqlite:///rel.db, '
                                             'sqlite:///:memory: y https://github.com/demo/app/pull/35')
         self.assertEqual(local, ['/srv/x.db', '/srv/y.py:3'])
+        # CR6 S1: sqlite3 is not a SQLAlchemy dialect; its empty authority is local too.
+        self.assertEqual(self.paths.LocalPaths().hits('sqlite3:///srv/m.db'), ['/srv/m.db'])
         # CR5 R2 and R7: three-slash URIs other than SQLite, and a typographic quote before a catalog path.
         self.assertEqual(self.paths.LocalPaths().hits('git+file:///srv/a, unix:///srv/b, sqlite:///rel.db y “/private/x”'),
                          ['/private/x', '/srv/a', '/srv/b'])
