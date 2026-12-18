@@ -6,7 +6,7 @@ Resuelve proyecto, rutas, instrucciones, proveedor y herramientas en cada sesió
 
 Identifica T3 por sus instrucciones y herramientas, no por el modelo o una ruta. Los nombres siguientes son IDs lógicos: descubre el nombre invocable real y su esquema, incluidos prefijos MCP. Si T3 permite carga tardía, prueba una vez el nombre indicado antes de declararlo ausente.
 
-Identifica Orca por su entorno: la sesión corre en una terminal que Orca gestiona (`ORCA_AGENT_SESSION_ID` presente) y el ejecutable de `ORCA_CLI_COMMAND` responde a `status`. Dentro de Orca, Claude Code y Codex conservan sus herramientas nativas; Orca añade workers supervisados. Si también están las herramientas de T3, manda T3: el orden es T3, Orca y después las herramientas nativas.
+Identifica Orca por su entorno: la sesión corre en una terminal que Orca gestiona (`ORCA_AGENT_SESSION_ID` presente) y el ejecutable de `ORCA_CLI_COMMAND` responde a `status`. Dentro de Orca, Claude Code y Codex conservan sus herramientas nativas; Orca añade workers supervisados. Si también están las herramientas de T3, manda T3: el orden es T3, Orca y después las herramientas nativas. Ese orden vale para toda capacidad que más de un host ofrezca, como el navegador, las capturas o el control de ventanas: usa la del host que identificaste. Un skill o un CLI de otro host puede estar instalado para todas las sesiones y aparecer en la lista; eso no indica que la sesión corra en ese host: es la ruta solo cuando el entorno lo confirma.
 
 Fuera de T3 y de Orca usa las herramientas nativas del cliente. No instales T3, Orca, un MCP u otro proveedor como requisito del plugin. Informa capacidades ausentes; una restricción del host no se elude con otra ruta.
 
