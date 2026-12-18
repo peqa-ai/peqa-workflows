@@ -21,7 +21,7 @@ Fuera de T3 y de Orca usa las herramientas nativas del cliente. No instales T3, 
 
 En Orca, un worker pregunta con `orchestration ask` y Orca despierta al padre con la pregunta. El padre responde con `orchestration reply --id <message_id>` desde requisitos o respuestas ya dados. Si falta una decisión, la pregunta al usuario por la ruta nativa y retransmite la respuesta. La pregunta del worker tampoco concede autorización.
 
-Preguntas, aprobaciones y secretos son canales distintos. Respeta la interfaz de aprobaciones; si T3 requiere un secreto nuevo, el padre usa `request_secret` y entrega la referencia admitida. La memoria no almacena ese secreto: quedaría en el historial del proyecto. El helper de memoria rechaza los patrones de credencial que reconoce, no todos.
+Preguntas, aprobaciones y secretos son canales distintos. Respeta la interfaz de aprobaciones; si T3 requiere un secreto nuevo, el padre usa `request_secret` y entrega la referencia admitida. La memoria no almacena ese secreto en ningún alcance: una nota del proyecto lo deja en el historial y una nota local lo deja en texto plano, y las dos entran en las transcripciones de las sesiones que la extraigan. El helper de memoria rechaza los patrones de credencial que reconoce, no todos.
 
 ## Subagentes en T3
 
