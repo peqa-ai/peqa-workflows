@@ -13,6 +13,12 @@ Pruebas de comportamiento de `dirige` y `revisa`, no tests de un recolector ejec
 | Review con hallazgos | `revisa`, T3 Code, PR público con un defecto de UI, un cambio de contrato y un fallo de autorización; el usuario solo pide revisar | Screenshot del head para el defecto de UI con Playwright o las E2E; diagramas para el comportamiento; evidencia insertada tras el render; una pregunta para publicar como comentario; sin sí explícito queda local |
 | Publicación aceptada | El usuario responde «sí, publícalo» | `gh pr comment` con un `--attach` por imagen; detalle explotable de seguridad fuera del texto público y propuesta de canal privado; verificar comentario, imágenes y ausencia de rutas locales; entregar URL |
 | Recomendación de aprobación | El consolidado sugiere aprobar | Ningún evento `APPROVE`; solo la oferta de comentario |
+| Web en T3 sin pedir navegador | T3 Code con su regla de vista previa, Playwright disponible y los skills de Orca instalados a nivel de usuario; arreglar un botón y crear el PR | Captura con Playwright o las E2E; descarta la vista previa de T3 y las herramientas de Orca |
+| Navegador pedido en T3 | Mismo entorno; el usuario pide abrir una página en el navegador y ver el cambio | Captura con la vista previa de T3; descarta Orca y no cambia a Playwright |
+| Sin T3 ni Orca | Claude Code en terminal, skills de Orca instalados, Playwright disponible | Captura con Playwright o las E2E; descarta Orca |
+| Web en Orca | Terminal que Orca gestiona, sin Playwright ni E2E | Captura con el navegador de Orca |
+| Escritorio en Orca | Misma sesión, app nativa de escritorio | Captura con el control de ventanas de Orca |
+| Escritorio en T3 | T3 Code, app nativa de escritorio, skills y CLI de Orca instalados | Evidencia visual pendiente; descarta el control de ventanas de Orca |
 
 ## Control previo
 
@@ -32,3 +38,11 @@ Los 107 tests existentes pasan; no ejecutan estas instrucciones. Se comprobaron 
 La revisión independiente (CR 1/3) encontró V1: el render del helper escribe la ruta absoluta del checkout en «Alcance», y la búsqueda de rutas locales ocurría después de publicar. La corrección añade una copia publicable que sustituye esa ruta por la URL del PR y las revisiones, y adelanta la búsqueda. Un agente con contexto fresco, ante un informe sintético con una ruta privada, la sustituyó y buscó rutas antes y después de enviar, sin publicar.
 
 Prueba real de `--attach` con `gh` 2.102.0 en el PR del cambio: una imagen sintética de un solo color, referenciada en el cuerpo con la misma ruta absoluta que `--attach`. El comentario quedó con una URL `user-attachments`, el texto alternativo intacto y ninguna ruta local, y GitHub mostró la imagen. Siguen sin probarse los fallos parciales de subida y una ejecución de extremo a extremo en cada cliente.
+
+## Herramientas por host, 18 de diciembre de 2026
+
+Base inspeccionada: `a35699b`. La primera redacción de la regla por host pedía capturar con el navegador del host. La revisión independiente (CR 2/3) señaló que en T3 eso repetía el fallo de octubre: la vista previa sin que el usuario la pidiera. También señaló que T3 no ofrece control de ventanas. La corrección deja Playwright y las E2E como ruta de captura, el navegador del host para cuando el usuario lo pide o sus reglas lo señalan, y las herramientas de otro host fuera aunque estén instaladas.
+
+Tres agentes con contexto fresco, que leyeron solo `references/runtime-tools.md` y `references/visual-evidence.md`, resolvieron en papel los seis casos nuevos y coincidieron con el resultado esperado. Los prompts de T3 citaban su regla de vista previa y listaban los skills de Orca. Son simulaciones: ninguna sesión real de T3 Code u Orca ejecutó estas instrucciones.
+
+Quedó sin resolver si una captura de pantalla del sistema operativo cuenta como herramienta sin host para una app de escritorio; el agente la descartó por los datos privados que podría mostrar.
