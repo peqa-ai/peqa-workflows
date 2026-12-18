@@ -5,7 +5,7 @@ description: Use when an idea, feature, plan or technical approach needs challen
 
 # PEQA idea
 
-Cuestiona la idea desde producto e implementación para producir una decisión ejecutable. Usa **como máximo tres rondas de preguntas por iniciativa**, incluida cualquier aclaración o confirmación que abra nuevas decisiones. Puede terminar antes. Conserva el contador al reanudar o cuando otro padre llame el skill para la misma iniciativa.
+Cuestiona la idea desde producto e implementación para producir una decisión ejecutable. Usa como máximo tres rondas de preguntas por iniciativa, incluida cualquier aclaración o confirmación que abra nuevas decisiones: cada ronda detiene el trabajo dependiente hasta que el usuario responde. Puede terminar antes. Conserva el contador al reanudar o cuando otro padre llame el skill para la misma iniciativa.
 
 Identifica la iniciativa por su objetivo y brief. Cambiar de agente, rama, archivo o nombre no crea una iniciativa nueva; un objetivo distinto debe venir del usuario.
 

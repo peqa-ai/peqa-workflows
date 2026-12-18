@@ -20,7 +20,7 @@ python3 "$PEQA_PLUGIN/scripts/review_checks.py" template --repo "$PEQA_REPO" --l
 
 Completa el JSON con evidencia observada y decisiones del padre. Usa `en` para inglés y `--depth lite` o `--depth deep` según la profundidad elegida. El contrato `schema_version: 1` incluye:
 
-- `depth`: `lite` o `deep`. Un registro anterior a `0.25.0` no lo trae y se lee como `deep`, la única profundidad de entonces.
+- `depth`: `lite` o `deep`. Un registro sin el campo se lee como `deep`.
 - `recommendation`: `approval_recommended`, `changes_required` o `review_incomplete`; `minimums`: `met`, `not_met` o `not_verified`.
 - `requester`: nombre confirmado o `null`; `reason` e `impact`: explicación y alcance causal.
 - `criteria`: `requirements`, `tests`, `security`, `compatibility` y, desde `0.26.0`, `standards`, el eje de [estándares de código](coding-standards.md#revisar-contra-estándares); cada uno tiene `status` y `evidence`. El template incluye `standards`; un registro anterior no lo trae y sigue siendo válido. Los estados añaden `not_applicable`, que necesita justificación (por ejemplo `security` en una revisión `lite` sin defectos obvios, o `standards` sin `CODING_STANDARDS.md` que rija las rutas cambiadas).
@@ -70,7 +70,7 @@ python3 "$PEQA_PLUGIN/scripts/peqa_hooks.py" config --repo "$PEQA_REPO" --runtim
 
 Integra el objeto `hooks` de Claude en `.claude/settings.local.json`, preservando el resto de ajustes y hooks existentes. En Codex, el JSON puede integrarse en `.codex/hooks.json` si esa instalación lo soporta. Revisa confianza y carga con `/hooks`; no saltes la confianza del host ni habilites características globales por cuenta propia. Las rutas generadas son absolutas y citadas para shell; regenera la configuración si cambia la ubicación de la instalación.
 
-El modo inicial es `warn`. Claude permite generar `--mode enforce`, que puede negar un despacho registrado sin reserva válida o solicitar una corrección del informe al cerrar. Codex **siempre usa `warn`**, incluso si se solicita `enforce`: no bloquea herramientas ni crea continuaciones. Su adaptador es experimental hasta validarlo en la instalación real; prefiere admisión directa y deja el guard sin armar. En T3, comprueba la carga y los eventos del proveedor concreto; no supongas que las herramientas de orquestación pasan por el hook.
+El modo inicial es `warn`. Claude permite generar `--mode enforce`, que puede negar un despacho registrado sin reserva válida o solicitar una corrección del informe al cerrar. Codex siempre usa `warn`, incluso si se solicita `enforce`: no bloquea herramientas ni crea continuaciones. Su adaptador es experimental hasta validarlo en la instalación real; prefiere admisión directa y deja el guard sin armar. En T3, comprueba la carga y los eventos del proveedor concreto; no supongas que las herramientas de orquestación pasan por el hook.
 
 `SessionStart` informa el ID de sesión como dato. Usa ese ID real en `PEQA_SESSION`; no inventes un ID de hilo T3 o un identificador de tarea como sustituto. Si no lo obtienes, conserva la ruta directa.
 

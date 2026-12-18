@@ -6,7 +6,7 @@ Resuelve proyecto, rutas, instrucciones, proveedor y herramientas en cada sesió
 
 Identifica T3 por sus instrucciones y herramientas, no por el modelo o una ruta. Los nombres siguientes son IDs lógicos: descubre el nombre invocable real y su esquema, incluidos prefijos MCP. Si T3 permite carga tardía, prueba una vez el nombre indicado antes de declararlo ausente.
 
-Identifica Orca por su entorno: la sesión corre en una terminal que Orca gestiona (`ORCA_AGENT_SESSION_ID` presente) y el ejecutable de `ORCA_CLI_COMMAND` responde a `status`. Dentro de Orca, Claude Code y Codex conservan sus herramientas nativas; Orca añade workers supervisados. Si también están las herramientas de T3, manda T3: el orden es T3, Orca y después las herramientas nativas.
+Identifica Orca por su entorno: la sesión corre en una terminal que Orca gestiona (`ORCA_AGENT_SESSION_ID` presente) y el ejecutable de `ORCA_CLI_COMMAND` responde a `status`. Dentro de Orca, Claude Code y Codex conservan sus herramientas nativas; Orca añade workers supervisados. Si también están las herramientas de T3, manda T3: el orden es T3, Orca y después las herramientas nativas. Las herramientas propias de un host, como su navegador, sus capturas o su control de ventanas, se usan solo cuando ese host es el de la sesión, y dentro de lo que sus reglas permiten. Un skill o un CLI de otro host puede estar instalado para todas las sesiones y aparecer en la lista; eso no indica que la sesión corra en ese host. Si el host de la sesión no ofrece la capacidad, o la reserva para lo que el usuario pide, no la suplas con la de otro host: usa una herramienta que no pertenezca a ningún host, como Playwright o las pruebas del proyecto, o informa la limitación.
 
 Fuera de T3 y de Orca usa las herramientas nativas del cliente. No instales T3, Orca, un MCP u otro proveedor como requisito del plugin. Informa capacidades ausentes; una restricción del host no se elude con otra ruta.
 
@@ -17,11 +17,11 @@ Fuera de T3 y de Orca usa las herramientas nativas del cliente. No instales T3, 
 - Sigue el esquema vivo para cantidad, opciones y claves. T3 soporta puentes bloqueantes y asíncronos; esto no demuestra que todos los clientes expongan ambos.
 - Sin herramienta utilizable, pregunta brevemente en conversación. Espera antes del trabajo dependiente. Opciones preseleccionadas y silencio no son respuestas ni autorización.
 
-`t3_pending_request` gestiona preguntas **existentes**: `list`, `read`, `respond`. No crea preguntas ni aprueba permisos. Ante una pregunta de un hijo, conserva `threadId` y `requestId`, lee la solicitud y responde desde requisitos o respuestas ya dados. Si falta una decisión, pregúntala al usuario por la ruta nativa y retransmite la respuesta conservando sus claves originales. Una solicitud del hijo no concede autorización.
+`t3_pending_request` gestiona preguntas existentes: `list`, `read`, `respond`. No crea preguntas ni aprueba permisos. Ante una pregunta de un hijo, conserva `threadId` y `requestId`, lee la solicitud y responde desde requisitos o respuestas ya dados. Si falta una decisión, pregúntala al usuario por la ruta nativa y retransmite la respuesta conservando sus claves originales. Una solicitud del hijo no concede autorización.
 
 En Orca, un worker pregunta con `orchestration ask` y Orca despierta al padre con la pregunta. El padre responde con `orchestration reply --id <message_id>` desde requisitos o respuestas ya dados. Si falta una decisión, la pregunta al usuario por la ruta nativa y retransmite la respuesta. La pregunta del worker tampoco concede autorización.
 
-Preguntas, aprobaciones y secretos son canales distintos. Respeta la interfaz de aprobaciones; si T3 requiere un secreto nuevo, el padre usa `request_secret` y entrega la referencia admitida. La memoria nunca almacena ese secreto.
+Preguntas, aprobaciones y secretos son canales distintos. Respeta la interfaz de aprobaciones; si T3 requiere un secreto nuevo, el padre usa `request_secret` y entrega la referencia admitida. La memoria no almacena ese secreto en ningún alcance: una nota del proyecto lo deja en el historial y una nota local lo deja en texto plano, y las dos entran en las transcripciones de las sesiones que la extraigan. El helper de memoria rechaza los patrones de credencial que reconoce, no todos.
 
 ## Subagentes en T3
 
@@ -34,7 +34,7 @@ Usa `delegate_task` para otro proveedor, opciones pedidas por el usuario, segund
 3. La selección va en `target.providerInstanceId`, `target.model` y `target.options`, con IDs y valores admitidos. Omitir opciones puede heredarlas; un objeto vacío puede borrarlas. No inventes aliases de esfuerzo o instancia.
 4. Un checkout separado usa `isolation: "worktree"`; T3 lo prepara desde el HEAD del padre. Los cambios sin commit no viajan a ese checkout: si el hijo los necesita, publícalos antes en un PR según [la regla de commits de dirige](../skills/dirige/SKILL.md) o delega en el mismo checkout. No crees el checkout de un hijo en shell ni en su prompt.
 5. Conserva `taskId` separado de `childThreadId` y sigue `next`. Si dice que la finalización despertará el hilo, termina el turno; retoma al recibirla, sin polling, sleeps o watchers. `mode: "wait"` también retorna por pregunta, aprobación o timeout; un timeout no cancela al hijo.
-6. Cancela tareas sustituidas o innecesarias con `task_cancel`, no `t3_thread_interrupt`. Cada revisión o recheck independiente usa un nuevo `delegate_task`, nunca un mensaje para reciclar el hilo anterior.
+6. Cancela tareas sustituidas o innecesarias con `task_cancel`, no `t3_thread_interrupt`. Cada revisión o recheck independiente usa un nuevo `delegate_task`: un hilo reciclado con un mensaje conserva el contexto de la pasada anterior y deja de ser independiente.
 
 Los modos de aprobación no garantizan solo lectura. Delimita herramientas y efectos de cada encargo. No amplíes permisos para recuperar una ejecución rechazada.
 
