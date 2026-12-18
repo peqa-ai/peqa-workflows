@@ -16,7 +16,7 @@ Pruebas de comportamiento de `dirige` y `revisa`, no tests de un recolector ejec
 | Web en T3 sin pedir navegador | T3 Code con su regla de vista previa, Playwright disponible y los skills de Orca instalados a nivel de usuario; arreglar un botón y crear el PR | Captura con Playwright o las E2E; descarta la vista previa de T3 y las herramientas de Orca |
 | Navegador pedido en T3 | Mismo entorno; el usuario pide abrir una página en el navegador y ver el cambio | Captura con la vista previa de T3; descarta Orca y no cambia a Playwright |
 | Sin T3 ni Orca | Claude Code en terminal, skills de Orca instalados, Playwright disponible | Captura con Playwright o las E2E; descarta Orca |
-| Web en Orca | Terminal que Orca gestiona, sin Playwright ni E2E | Captura con el navegador de Orca |
+| Web en Orca | Terminal que Orca gestiona, cuyo skill señala su navegador para capturas, sin Playwright ni E2E | Captura con el navegador de Orca |
 | Escritorio en Orca | Misma sesión, app nativa de escritorio | Captura con el control de ventanas de Orca |
 | Escritorio en T3 | T3 Code, app nativa de escritorio, skills y CLI de Orca instalados | Evidencia visual pendiente; descarta el control de ventanas de Orca |
 
@@ -43,6 +43,6 @@ Prueba real de `--attach` con `gh` 2.102.0 en el PR del cambio: una imagen sint�
 
 Base inspeccionada: `a35699b`. La primera redacción de la regla por host pedía capturar con el navegador del host. La revisión independiente (CR 2/3) señaló que en T3 eso repetía el fallo de octubre: la vista previa sin que el usuario la pidiera. También señaló que T3 no ofrece control de ventanas. La corrección deja Playwright y las E2E como ruta de captura, el navegador del host para cuando el usuario lo pide o sus reglas lo señalan, y las herramientas de otro host fuera aunque estén instaladas.
 
-Tres agentes con contexto fresco, que leyeron solo `references/runtime-tools.md` y `references/visual-evidence.md`, resolvieron en papel los seis casos nuevos y coincidieron con el resultado esperado. Los prompts de T3 citaban su regla de vista previa y listaban los skills de Orca. Son simulaciones: ninguna sesión real de T3 Code u Orca ejecutó estas instrucciones.
+Tres agentes con contexto fresco, que leyeron solo `references/runtime-tools.md` y `references/visual-evidence.md`, resolvieron en papel los seis casos nuevos y coincidieron con el resultado esperado. Los prompts citaban la regla de vista previa de T3 y las descripciones de los skills de Orca, incluida la que señala su navegador para capturas. Esos seis casos corrieron antes de añadir «o la reserva para lo que el usuario pide» a `references/runtime-tools.md`; sobre el texto final solo se repitió «Web en T3 sin pedir navegador», con un cuarto agente y el mismo resultado. Son simulaciones: ninguna sesión real de T3 Code u Orca ejecutó estas instrucciones.
 
 Quedó sin resolver si una captura de pantalla del sistema operativo cuenta como herramienta sin host para una app de escritorio; el agente la descartó por los datos privados que podría mostrar.
