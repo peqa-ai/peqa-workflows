@@ -11,9 +11,9 @@ Consulta el estado del [registro opcional de uso](../../references/usage.md) sin
 
 ## 1. Registro formal
 
-1. Trata al cliente de usted o de ustedes. Nunca de tú. Refiérete a la empresa por su nombre ("Transportes Ejemplo") o como "el cliente".
+1. Trata al cliente de usted o de ustedes, también cuando la conversación de origen lo tutea: el documento lo leerán personas de su empresa que no participaron en ella. Refiérete a la empresa por su nombre ("Transportes Ejemplo") o como "el cliente".
 2. No uses apodos ni nombres de pila de trato personal. Si hace falta nombrar a una persona, usa nombre completo y cargo una sola vez ("la Sra. Ana Pérez, gerente de operaciones de Transportes Ejemplo"). Después, "el cliente" o "Transportes Ejemplo".
-3. No cites chats, WhatsApp, audios, notas de voz, llamadas ni conversaciones informales como fuente. Prohibido: "X me dijo", "según el chat", "como hablamos", "me pediste", "me comentaste", "lo que me mandaste".
+3. No cites chats, WhatsApp, audios, notas de voz, llamadas ni conversaciones informales como fuente: quien firma o audita el documento no puede consultarlas. Reescribe giros como "X me dijo", "según el chat", "como hablamos", "me pediste", "me comentaste" o "lo que me mandaste".
    - Si el dato salió de una reunión formal, cita la reunión con fecha: "Según lo acordado en la reunión del 18 de noviembre de 2026".
    - Si es un requisito del cliente: "Transportes Ejemplo solicitó…" o "El cliente indicó que…".
    - Si basta con el hecho, enúncialo sin fuente: "La tarifa diaria se cobra primero".
@@ -45,7 +45,7 @@ Consulta el estado del [registro opcional de uso](../../references/usage.md) sin
 
 ## 4. Revisión final
 
-- Busca en el texto: chat, WhatsApp, audio, mensaje, me dijo, dijiste, pediste, hablamos, comentaste, plata, tú, te, tu, nombres de pila.
+- Relee el texto contra las reglas 1 a 4: tuteo, nombres de pila, fuentes informales y coloquialismos.
 - Lee cada sección y responde: ¿qué debe hacer el lector?, ¿lo encuentra en menos de 10 segundos?
 - Comprueba que no cambiaron precios, alcance, fechas ni el sentido de diagramas y tablas.
 

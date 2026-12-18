@@ -1,6 +1,6 @@
 # Selección y ejecución del revisor
 
-Elige primero el modelo revisor y la profundidad (`lite` o `deep`), y luego aplica la sección correspondiente al entorno del agente principal que coordina la revisión. Registra siempre el modelo y el esfuerzo solicitados, los admitidos y la identidad efectiva que exponga el host; nunca infieras identidad a partir de lo que el modelo diga de sí mismo.
+Elige primero el modelo revisor y la profundidad (`lite` o `deep`), y luego aplica la sección correspondiente al entorno del agente principal que coordina la revisión. Registra el modelo y el esfuerzo solicitados, los admitidos y la identidad efectiva que exponga el host; lo que el modelo diga de sí mismo no es evidencia de identidad.
 
 ## Selección de modelo y profundidad
 
@@ -71,7 +71,7 @@ Lanza cada pasada como un worker nuevo en el checkout revisado, `$REVIEW_REPO`, 
 
 Orca no limita al worker a solo lectura, así que el brief lo prohíbe: no edita, no hace commit ni push, no publica comentarios ni revisiones en GitHub y no inicia workers ni subagentes. Antes de lanzarlo, el padre anota HEAD y `git status --porcelain` del checkout y de sus submódulos, y no edita mientras el revisor trabaja. Si ejecuta pruebas que el revisor pide, anota los archivos que esas ejecuciones generan. Al recibir `worker_done` repite la comprobación. Si algo cambió y no viene de esas ejecuciones, la pasada no vale como revisión independiente: informa qué cambió, consérvalo sin restaurarlo por tu cuenta y decide con el usuario.
 
-El informe llega en el `worker_done` del revisor; si el aviso indica un `check`, ejecútalo para leerlo completo. Registra el modelo y el esfuerzo solicitados y lo que `worker-show` exponga del efectivo; si no lo expone, decláralo desconocido. Un worker que se detiene sin `worker_done`, un timeout o un informe incompleto no constituyen aprobación. Una comprobación posterior es otro worker, nunca un `send` al anterior.
+El informe llega en el `worker_done` del revisor; si el aviso indica un `check`, ejecútalo para leerlo completo. Registra el modelo y el esfuerzo solicitados y lo que `worker-show` exponga del efectivo; si no lo expone, decláralo desconocido. Un worker que se detiene sin `worker_done`, un timeout o un informe incompleto no constituyen aprobación. Una comprobación posterior se lanza como un worker nuevo: el anterior ya conoce sus conclusiones y la defensa del autor, y deja de ser un revisor fresco.
 
 Si Orca no responde, sigue la sección del cliente del padre con el modelo elegido o su fallback autorizado.
 

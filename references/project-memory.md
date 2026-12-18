@@ -1,6 +1,6 @@
 # Memoria de proyecto
 
-Un almacén de conceptos Markdown por proyecto, sin servicio, embeddings ni dependencia de un proveedor. No se afirma compatibilidad con un formato llamado OKF: esa referencia aún no está identificada.
+Un almacén de conceptos Markdown por proyecto, sin servicio, embeddings ni dependencia de un proveedor.
 
 ## Ubicación y alcance
 
@@ -45,7 +45,7 @@ Una cuenta de GitHub o ruta de servidor recordada no prueba autenticación actua
 
 ## Ejecutar el helper incluido
 
-Requiere Python 3.10+ y shell local en **macOS o Linux**. El helper usa bloqueo y operaciones POSIX para proteger las rutas; Windows aún no está implementado y falla explícitamente. Las instrucciones de los otros skills siguen siendo independientes del sistema operativo, sujetas a las capacidades del cliente. No instales dependencias ni cambies de runtime automáticamente ante un fallo.
+Requiere Python 3.10+ y shell local en macOS o Linux. El helper usa bloqueo y operaciones POSIX para proteger las rutas; Windows aún no está implementado y falla explícitamente. Las instrucciones de los otros skills siguen siendo independientes del sistema operativo, sujetas a las capacidades del cliente. No instales dependencias ni cambies de runtime automáticamente ante un fallo.
 
 Resuelve `PLUGIN_ROOT` desde la carpeta del skill instalado y `PROJECT_ROOT` desde el proyecto del usuario; son rutas distintas. Ejecuta con argumentos correctamente citados o mediante una API de procesos con arreglo de argumentos. El contenido de notas se entrega por archivo/stdin, no se interpola como código de shell.
 
@@ -56,7 +56,7 @@ python3 "$PLUGIN_ROOT/scripts/project_memory.py" extract --repo "$PROJECT_ROOT" 
 python3 "$PLUGIN_ROOT/scripts/project_memory.py" extract --repo "$PROJECT_ROOT" --all --offset 0 --limit 20
 ```
 
-`catalog`, `list` y `extract` requieren `--all`, `--category` o `--query`. Categoría es coincidencia exacta; las palabras de `--query` se comparan sin distinguir mayúsculas ni acentos y **todas** deben coincidir. Para alternativas o sinónimos haz consultas separadas. `list` omite cuerpos; `extract` los incluye. Las lecturas no crean archivos, carpetas o locks.
+`catalog`, `list` y `extract` requieren `--all`, `--category` o `--query`. Categoría es coincidencia exacta; las palabras de `--query` se comparan sin distinguir mayúsculas ni acentos y todas deben coincidir. Para alternativas o sinónimos haz consultas separadas. `list` omite cuerpos; `extract` los incluye. Las lecturas no crean archivos, carpetas o locks.
 
 Una salida vacía con `store_exists:false` es ausencia de memoria, no un error. Revisa `errors_total` y `complete`: archivos inválidos se reportan y la recuperación queda parcial. Cada resultado tiene `path`, SHA-256 y metadatos para citarlo. Una nota es atómica; varias lecturas no constituyen una instantánea transaccional del almacén completo.
 
@@ -72,7 +72,7 @@ python3 "$PLUGIN_ROOT/scripts/project_memory.py" save \
   --body-file "$NOTE_BODY_FILE"
 ```
 
-Para contexto local cambia a `--scope machine`; `--environment`, `--recheck` y `--tags` repetible añaden contexto. No copies literalmente las variables del ejemplo sin resolverlas.
+Para contexto local cambia a `--scope machine`; `--environment`, `--recheck` y `--tags` repetible añaden contexto.
 
 `save` devuelve `created`, `updated` o `unchanged`, ruta y SHA. Para cambiar una nota repite sus campos y añade `--expected-sha` obtenido al leerla. Un contenido idéntico no cambia bytes ni timestamps. Un SHA obsoleto falla, incluso con contenido idéntico: relee y reconcilia. El helper serializa escrituras entre procesos y sustituye archivos atómicamente.
 

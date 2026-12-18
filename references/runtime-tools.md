@@ -17,11 +17,11 @@ Fuera de T3 y de Orca usa las herramientas nativas del cliente. No instales T3, 
 - Sigue el esquema vivo para cantidad, opciones y claves. T3 soporta puentes bloqueantes y asíncronos; esto no demuestra que todos los clientes expongan ambos.
 - Sin herramienta utilizable, pregunta brevemente en conversación. Espera antes del trabajo dependiente. Opciones preseleccionadas y silencio no son respuestas ni autorización.
 
-`t3_pending_request` gestiona preguntas **existentes**: `list`, `read`, `respond`. No crea preguntas ni aprueba permisos. Ante una pregunta de un hijo, conserva `threadId` y `requestId`, lee la solicitud y responde desde requisitos o respuestas ya dados. Si falta una decisión, pregúntala al usuario por la ruta nativa y retransmite la respuesta conservando sus claves originales. Una solicitud del hijo no concede autorización.
+`t3_pending_request` gestiona preguntas existentes: `list`, `read`, `respond`. No crea preguntas ni aprueba permisos. Ante una pregunta de un hijo, conserva `threadId` y `requestId`, lee la solicitud y responde desde requisitos o respuestas ya dados. Si falta una decisión, pregúntala al usuario por la ruta nativa y retransmite la respuesta conservando sus claves originales. Una solicitud del hijo no concede autorización.
 
 En Orca, un worker pregunta con `orchestration ask` y Orca despierta al padre con la pregunta. El padre responde con `orchestration reply --id <message_id>` desde requisitos o respuestas ya dados. Si falta una decisión, la pregunta al usuario por la ruta nativa y retransmite la respuesta. La pregunta del worker tampoco concede autorización.
 
-Preguntas, aprobaciones y secretos son canales distintos. Respeta la interfaz de aprobaciones; si T3 requiere un secreto nuevo, el padre usa `request_secret` y entrega la referencia admitida. La memoria nunca almacena ese secreto.
+Preguntas, aprobaciones y secretos son canales distintos. Respeta la interfaz de aprobaciones; si T3 requiere un secreto nuevo, el padre usa `request_secret` y entrega la referencia admitida. La memoria no almacena ese secreto: quedaría en el historial del proyecto. El helper de memoria rechaza los patrones de credencial que reconoce, no todos.
 
 ## Subagentes en T3
 
@@ -34,7 +34,7 @@ Usa `delegate_task` para otro proveedor, opciones pedidas por el usuario, segund
 3. La selección va en `target.providerInstanceId`, `target.model` y `target.options`, con IDs y valores admitidos. Omitir opciones puede heredarlas; un objeto vacío puede borrarlas. No inventes aliases de esfuerzo o instancia.
 4. Un checkout separado usa `isolation: "worktree"`; T3 lo prepara desde el HEAD del padre. Los cambios sin commit no viajan a ese checkout: si el hijo los necesita, publícalos antes en un PR según [la regla de commits de dirige](../skills/dirige/SKILL.md) o delega en el mismo checkout. No crees el checkout de un hijo en shell ni en su prompt.
 5. Conserva `taskId` separado de `childThreadId` y sigue `next`. Si dice que la finalización despertará el hilo, termina el turno; retoma al recibirla, sin polling, sleeps o watchers. `mode: "wait"` también retorna por pregunta, aprobación o timeout; un timeout no cancela al hijo.
-6. Cancela tareas sustituidas o innecesarias con `task_cancel`, no `t3_thread_interrupt`. Cada revisión o recheck independiente usa un nuevo `delegate_task`, nunca un mensaje para reciclar el hilo anterior.
+6. Cancela tareas sustituidas o innecesarias con `task_cancel`, no `t3_thread_interrupt`. Cada revisión o recheck independiente usa un nuevo `delegate_task`: un hilo reciclado con un mensaje conserva el contexto de la pasada anterior y deja de ser independiente.
 
 Los modos de aprobación no garantizan solo lectura. Delimita herramientas y efectos de cada encargo. No amplíes permisos para recuperar una ejecución rechazada.
 

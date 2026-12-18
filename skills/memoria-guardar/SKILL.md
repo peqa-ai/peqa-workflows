@@ -13,7 +13,7 @@ Consulta el estado del [registro opcional de uso](../../references/usage.md) sin
 
 Lee la petición y lo discutido. Conserva decisiones duraderas, convenciones, razones no evidentes y rutas operativas específicas. Un concepto por nota; agrupa solo lo inseparable. Descarta planes de tareas, specs, transcripciones y resultados temporales que el código o las herramientas actuales permiten obtener fácilmente.
 
-Separa hechos observados, decisiones confirmadas por el usuario e información sin verificar. Incluye procedencia accesible, entorno y cuándo habrá que comprobarla de nuevo. No completes lagunas con cuentas, rutas o infraestructura imaginadas.
+Separa hechos observados, decisiones confirmadas por el usuario e información sin verificar. Incluye procedencia accesible, entorno y cuándo habrá que comprobarla de nuevo. Si la fuente es un archivo con secretos, como `.env` o un archivo de credenciales, cita su ruta, y el nombre de la variable si otro archivo lo declara, sin abrirlo: lo que se lee queda en la transcripción aunque la nota lo omita. No completes lagunas con cuentas, rutas o infraestructura imaginadas.
 
 Elige `project` para conocimiento compartible del proyecto y `machine` para cuentas locales, identidad de firma, rutas de esta computadora o acceso dependiente de ella. Si la diferencia cambia materialmente lo que se compartirá y no puede deducirse, ofrece en la pregunta de aprobación de esa nota **Guardar en proyecto** y **Guardar en máquina** en lugar de **Guardar**. Si el esquema vivo no admite cuatro opciones, deja **Editar** para la respuesta libre de la interfaz y dilo en la pregunta.
 
