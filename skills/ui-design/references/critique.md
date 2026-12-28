@@ -31,10 +31,12 @@ Fuentes: [WCAG 2.2](https://www.w3.org/TR/WCAG22/), criterios 1.4.3 y 1.4.11, y 
 
 Haz inventario de cada texto secundario (atenuado, pequeño o calificador) y da un motivo para cada uno. «Es un dato» no es un motivo: el problema es la forma, no el contenido.
 
-- Una etiqueta es su nombre y una cifra es su valor. El texto atenuado solo nombra marcas dentro de una gráfica: anotaciones, marcas de eje o leyenda. Lo demás pasa a un título o una etiqueta que ya existen, a la codificación de la gráfica o a un tooltip con descripción accesible, o se corta.
-- Cada dato aparece una sola vez en la pantalla.
+- Una etiqueta es su nombre y una cifra es su valor. El texto atenuado solo nombra marcas dentro de una gráfica: anotaciones, marcas de eje o leyenda. Integra el resto en un título, una etiqueta o la codificación de la gráfica. Reserva el tooltip con descripción accesible para detalles opcionales. Mantén visible lo necesario para decidir.
+- Quita la repetición que cumple la misma función en el mismo contexto. Conserva la que permite comparar, confirmar una acción o entender un dato lejos de su encabezado. Un icono que identifica una compra y una etiqueta que indica su categoría pueden aportar información distinta.
 
 ## Principios
 
+- Si cambió un flujo, recórrelo con datos realistas. Comprueba que se entiende el resultado de cada decisión, que se pueden corregir los valores completados y que un error permite retomar la tarea.
+- En la captura, comprueba qué significan los iconos y los colores junto a sus etiquetas. Si hay que memorizar una paleta para distinguir estados o categorías, añade una señal reconocible que funcione también sin color.
 - Cada borde, número o divisor afirma algo del contenido: un orden, un grupo o un límite. Si el contenido no tiene ese orden o ese límite, el recurso sobra; la numeración, por ejemplo, queda para pasos y cronologías.
 - El movimiento cuenta qué cambió después de una acción de la persona: qué se abrió, qué se movió, qué se guardó. El que nadie provocó compite con el contenido, así que necesita un propósito que puedas nombrar.
