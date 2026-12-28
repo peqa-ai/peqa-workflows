@@ -62,6 +62,8 @@ Si la lógica de la aplicación depende de un breakpoint visual, comparte su con
 - Al establecer, construye solo las primitivas que usa la tarea. Normalmente son un Button con variantes por intención (primary, secondary, quiet, danger), un Link, un Field que une el input con su label y su error, una Surface o Card y primitivas de layout como Stack, Cluster y Grid.
 - Cada campo muestra una etiqueta visible; el placeholder solo da un ejemplo de formato. El error aparece bajo el campo y se enlaza con `aria-describedby`.
 - Los iconos salen de un solo conjunto, el del proyecto si ya tiene uno, con tamaños y grosor de trazo tomados de tokens. Un emoji no sustituye a un icono. Si el proyecto no tiene conjunto, añadir uno es una dependencia nueva y necesita motivo.
+- Elige el icono por lo que identifica en ese contexto. Un mismo símbolo puede agrupar una categoría aunque sus elementos difieran. Al tamaño de uso, compara el peso visual y las terminaciones del trazo con las letras vecinas. Ajusta lo que se pierde o domina por accidente y conserva los contrastes deliberados.
+- En una serie de ilustraciones, comparte perspectiva, luz y tratamiento del color para que se reconozcan como conjunto.
 - La navegación de escritorio cabe en una línea en el ancho más estrecho en que se muestra. Si no cabe, acorta etiquetas, retira las secundarias o adelanta el colapso.
 - Cada componente interactivo define hover, focus-visible, active y disabled, y loading cuando una acción espera.
 - El tamaño visible no es el área táctil. Un control puede verse compacto, de unos 28 px de alto, y extender su área táctil hasta 44 px de alto en teléfono con un pseudo-elemento posicionado (`::before` con `inset` negativo), sin solaparse con la del vecino.

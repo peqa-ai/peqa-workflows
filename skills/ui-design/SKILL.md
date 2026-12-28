@@ -51,12 +51,14 @@ Termina cuando puedes listar los tokens y cada componente que necesita la tarea 
 
 ### 3. Planificar la dirección
 
-El plan cabe en una pantalla y responde cuatro preguntas:
+El plan cabe en una pantalla. Si el encargo crea o cambia un flujo, empieza por el recorrido de la persona. Desde la entrada hasta la confirmación, anota qué decide, qué aporta y cómo reconoce el resultado o se recupera de un error. Así puedes [simplificar los pasos](references/product-ui.md#recorrido) antes de distribuir los controles.
+
+Después responde cuatro preguntas:
 
 - Qué roles de color usa la interfaz (superficie, texto, acento, borde, estados) y qué valor tiene cada uno.
 - Qué familias tipográficas y qué escala. Lee [tipografía](references/typography.md) cuando elijas o cambies tipos, tamaños o pesos.
 - Cómo se reparte la pantalla en teléfono y en escritorio, en un esquema de texto con la alineación de cada bloque.
-- Qué elemento se recuerda, si la pantalla admite uno. Como mucho uno; el resto lo acompaña.
+- Qué elemento propio del producto ayuda a entender, decidir o actuar y qué se perdería al quitarlo. Elige como mucho uno. Si ninguno aporta algo, prescinde de él.
 
 Cada valor indica su fuente: el brief, el sistema existente, una restricción como el contraste o un objeto del mundo del tema. Para encontrarlo, enumera tres objetos físicos o culturales de ese mundo (un mapa de senderos, una etiqueta de farmacia, un boleto), elige uno y toma de él la paleta y un recurso de layout. Al extender o consolidar, el plan usa los tokens del sistema, toma del objeto solo el recurso de layout y añade la dirección nueva como tokens, variantes o componentes nuevos.
 

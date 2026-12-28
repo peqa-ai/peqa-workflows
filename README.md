@@ -2,7 +2,7 @@
 
 Ocho skills para decidir, implementar con agentes, diseñar interfaces, revisar, mantener estándares de código, redactar documentos formales en lenguaje claro y conservar contexto entre sesiones. Funcionan en **Codex y Claude Code**, también dentro de **T3 Code** y de **Orca**, con integración propia en ambos. Se adaptan al proyecto donde los uses.
 
-`0.29.0` · Borrador público para revisión manual · [Licencia MIT](LICENSE)
+`0.30.0` · Borrador público para revisión manual · [Licencia MIT](LICENSE)
 
 ## Para quién es
 
@@ -74,7 +74,7 @@ En T3 se usan las capacidades de **Orchestrator V2** según las reglas del entor
 
 ## Diseño de interfaces
 
-Desde `0.13.0`, `ui-design` construye o rediseña interfaces desde el sistema de diseño del proyecto. Antes de diseñar busca tokens, tema y componentes, y los reutiliza: una pantalla nueva no recrea botones ni estilos. La identidad visual vive en los valores de los tokens y en un único elemento distintivo. En `0.14.0` cubre también pantallas nativas en SwiftUI y Jetpack Compose, y comprueba el diff con un helper. Desde `0.15.0`, un subagente de Claude Opus y uno de Codex puntúan sobre 10 cada cambio visual del flujo completo.
+Desde `0.13.0`, `ui-design` construye o rediseña interfaces desde el sistema de diseño del proyecto. Antes de diseñar busca tokens, tema y componentes, y los reutiliza: una pantalla nueva no recrea botones ni estilos. La identidad visual vive en los valores de los tokens y puede apoyarse en un elemento distintivo que ayude a usar el producto. En `0.14.0` cubre también pantallas nativas en SwiftUI y Jetpack Compose, y comprueba el diff con un helper. Desde `0.15.0`, un subagente de Claude Opus y uno de Codex puntúan sobre 10 cada cambio visual del flujo completo.
 
 ### Flujo completo o cambio rápido
 
@@ -137,6 +137,7 @@ flowchart TD
     puntuacion -->|"Si no"| corregir -->|"Hasta tres rondas"| puntuacion
 ```
 
+- Desde `0.30.0`, si cambia un flujo, el plan empieza por el recorrido de la persona. Por ejemplo, al reservar una sala revisa qué datos ya se conocen, qué necesita elegir quien reserva y cómo comprueba el resultado. La [guía de producto](skills/ui-design/references/product-ui.md) distingue el resumen del detalle y la [crítica](skills/ui-design/references/critique.md) comprueba qué aportan las repeticiones, los iconos y el color.
 - Cada color, tipo y recurso de composición del plan indica su fuente: el encargo, el sistema, una restricción de accesibilidad o un objeto del mundo del tema. La prueba de intercambio compara el plan con el que se haría para un competidor y sustituye lo que coincide.
 - Al construir, los valores literales solo viven en los archivos de tokens y cada diferencia es una variante del componente existente. El helper `ui_checks.py` lo comprueba sobre las líneas añadidas respecto a la base, lista los contratos retirados y mide el contraste. Si no puede ejecutarse, el informe deja esa comprobación pendiente. Consulta [las comprobaciones](skills/ui-design/references/design-system.md#comprobaciones).
 - Un rediseño conserva lo que otros usan sin verlo: `id` y anclas, nombres de campos, atributos de prueba y analítica, rutas, deep links y metadatos.

@@ -2,6 +2,12 @@
 
 La gente llega a las pantallas de una app para hacer algo, y lo familiar le ayuda. Los controles se comportan como se espera: controles de formulario estándar, acciones principales donde las pone la plataforma y una navegación estable. La identidad vive en la tipografía, el color, la densidad y los textos.
 
+## Recorrido
+
+Para cada paso, identifica qué decisión o dato aporta. Si la persona ya dio un dato en este contexto, evita pedírselo de nuevo. Si una elección permite completar otro campo con certeza, muestra el valor y permite corregirlo antes de confirmar, directamente o cambiando la elección de origen. Si hay varias respuestas plausibles, deja la elección a la persona.
+
+En un rediseño, conserva las capacidades y los [contratos existentes](design-system.md#contratos-invisibles). Si ahorrar un paso exige cambiar qué se guarda, suprimir una opción o saltarse una confirmación, hazlo solo cuando el encargo autorice ese cambio. En otro caso, preséntalo como propuesta.
+
 ## Estados
 
 Diseña cada estado posible de la pantalla con los componentes del sistema: vacío, cargando, error, datos parciales y desbordamiento, como nombres largos, cero elementos o diez mil. Una pantalla vacía invita a la primera acción. Un error dice qué pasó y cómo arreglarlo, y se queda junto a lo que lo causó; un aviso pasajero (toast) sirve para confirmar lo que salió bien.
@@ -11,6 +17,10 @@ Un error parcial nombra la información que falló y permite reintentar ese bloq
 ## Densidad y datos
 
 Ajusta la densidad a quien usa la herramienta. Quien vive en ella quiere tablas densas y atajos de teclado; quien la usa de vez en cuando quiere menos opciones por pantalla.
+
+Decide qué se necesita de un vistazo, qué comparación explica el resultado y dónde se comprueba el detalle. Por ejemplo, un resumen de envíos puede destacar los retrasos, agruparlos por ruta y dar acceso a cada envío. Si la tarea exige cotejar datos, mantenlos juntos. No hacen falta tres pantallas.
+
+Si abrevias una cifra en el resumen, deja claro cuándo es aproximada y conserva el valor exacto al alcance. Comprueba que el desglose explica el total y que la precisión visible permite decidir, sobre todo cerca de un límite.
 
 - Los números usan `font-variant-numeric: tabular-nums`, las columnas numéricas se alinean a la derecha y las unidades van en el encabezado de la columna.
 - Las tablas largas mantienen visible el encabezado al desplazarse, y las columnas de texto se alinean a la izquierda.

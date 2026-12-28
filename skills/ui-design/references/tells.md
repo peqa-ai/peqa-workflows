@@ -32,7 +32,7 @@ Revisado el 2026-11-01. Las interfaces generadas repiten soluciones que aparecen
 ## Texto secundario
 
 - Texto atenuado de acompañamiento: un elemento fuerte (etiqueta de fila, encabezado, cifra principal, opción de menú, botón) con un texto más pequeño y atenuado debajo o al lado, sea pie, conteo, base de cálculo, pista, calificador o aviso. Incluye la etiqueta y su valor apilados en dos líneas, y las frases hechas de una cifra en negrita seguida de una explicación atenuada.
-- Datos repetidos: un calificador que repite lo que ya muestran el control seleccionado, un eje, la propia gráfica o un botón cercano.
+- Un calificador que, sin [aportar otra función](critique.md#texto-secundario), repite lo que ya muestran el control seleccionado, un eje, la propia gráfica o un botón cercano.
 - Instrucciones de lectura bajo el título de una gráfica, como «de arriba abajo: …» o «lo rayado significa …».
 
 ## Estructura
