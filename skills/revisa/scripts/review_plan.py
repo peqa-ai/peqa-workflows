@@ -3,8 +3,8 @@
 
 Python 3.10+ standard library only. Read-only, no network, no subprocesses.
 
-Model strings are matched by family name (astra, opus, neon, sol) as whole words;
-the exact version and provider ID come from the host catalog, never from here.
+The planner preserves explicit model versions. Provider IDs and routing are
+verified by the caller against the live host catalog.
 """
 from __future__ import annotations
 
@@ -38,38 +38,34 @@ MAX_GITHUB_BODY_CHARS = 65536
 SEVERITIES = ('critical', 'high', 'medium', 'low')
 FINDING_STATUSES = ('open', 'resolved', 'dismissed')
 FINDING_TEXT_FIELDS = ('conditions', 'impact', 'minimal_fix', 'visible_flow', 'adjudication')
-MODELS = {
-    'astra-6.2': {
-        'id': 'astra-6.2',
-        'name': 'Astra 6.2',
+# Versions in preference order, one option per family.
+MODEL_FAMILIES = {
+    'astra': {
+        'versions': ('6.3', '6.2'),
         'role': 'backend_complex',
         'summary_es': 'Backend, lógica compleja, esquemas, integridad de datos y seguridad.',
         'summary_en': 'Backend, complex business logic, schemas, data integrity, and security.',
     },
-    'opus-5.5': {
-        'id': 'opus-5.5',
-        'name': 'Opus 5.5',
+    'opus': {
+        'versions': ('5.6', '5.5'),
         'role': 'general_frontend',
         'summary_es': 'Uso general, frontend/full-stack y alternativa sólida para backend.',
         'summary_en': 'General-purpose, frontend/full-stack, and strong backend alternative.',
     },
-    'neon-4': {
-        'id': 'neon-4',
-        'name': 'Neon 4',
+    'neon': {
+        'versions': ('4',),
         'role': 'general_frontend',
         'summary_es': 'Uso general, frontend/full-stack y alternativa sólida para backend.',
         'summary_en': 'General-purpose, frontend/full-stack, and strong backend alternative.',
     },
-    'sol-6.2': {
-        'id': 'sol-6.2',
-        'name': 'Sol 6.2',
+    'sol': {
+        'versions': ('6.2',),
         'role': 'simple_lightweight',
         'summary_es': 'Tareas simples, cambios pequeños y revisiones ligeras.',
         'summary_en': 'Simpler, smaller tasks and lightweight reviews.',
     },
 }
 
-MODEL_FAMILIES = (('astra', 'astra-6.2'), ('opus', 'opus-5.5'), ('neon', 'neon-4'), ('sol', 'sol-6.2'))
 # Placeholders a host uses when it does not expose the running model.
 UNDETECTED_MODELS = frozenset({'unknown', 'desconocido', 'none', 'null', 'auto', 'default', 'inherit'})
 
@@ -119,7 +115,7 @@ class UnredactedPathsError(PlanError):
 def normalize_model_id(raw: str | None) -> str | None:
     """Map a host-exposed or user-typed model string to a canonical reviewer catalog ID.
 
-    Returns one of the four catalog IDs, or None if the input is empty/unknown,
+    Returns a versioned ID, or None if the input is empty/unknown,
     names a model outside the four-model catalog, or names more than one family.
     The family must appear as a whole word: `gpt-6.2-sol` is Sol, `console` is not.
     """
@@ -129,8 +125,20 @@ def normalize_model_id(raw: str | None) -> str | None:
     if not text or text in UNDETECTED_MODELS:
         return None
     words = set(re.findall(r'[a-z]+', text))
-    matches = [model_id for family, model_id in MODEL_FAMILIES if family in words]
-    return matches[0] if len(matches) == 1 else None
+    matches = words.intersection(MODEL_FAMILIES)
+    if len(matches) != 1:
+        return None
+    family = matches.pop()
+    versions = MODEL_FAMILIES[family]['versions']
+    # Host IDs place the version before or after the family, sometimes with
+    # hyphens instead of dots. Claude's [1m] is a context size.
+    numbers = re.findall(r'\d+', text.removesuffix('[1m]'))
+    version = '.'.join(numbers) if numbers else versions[0]
+    return f'{family}-{version}' if version in versions else None
+
+
+def _model_name(model_id: str) -> str:
+    return model_id.replace('-', ' ').title()
 
 
 def _available_ids(available_models) -> set[str] | None:
@@ -215,25 +223,25 @@ def recommend_review(
     )
 
     if backend_weighted:
-        priority = ['astra-6.2', 'opus-5.5', 'neon-4', 'sol-6.2']
+        priority = ['astra', 'opus', 'neon', 'sol']
         model_reason = 'backend_or_complex_domain'
     elif simple_weighted:
-        priority = ['sol-6.2', 'neon-4', 'opus-5.5', 'astra-6.2']
+        priority = ['sol', 'neon', 'opus', 'astra']
         model_reason = 'simple_lightweight_change'
     else:
-        priority = ['opus-5.5', 'neon-4', 'astra-6.2', 'sol-6.2']
+        priority = ['opus', 'neon', 'astra', 'sol']
         model_reason = 'frontend_fullstack_or_general'
 
-    diversified = False
-    if session_id is not None and priority[0] == session_id:
-        diversified = True
-    ordered_ids = [mid for mid in priority if mid != session_id]
-    if session_id is not None:
-        ordered_ids.append(session_id)
+    session_family = session_id.split('-')[0] if session_id else None
     available = _available_ids(available_models)
+    ordered_ids = []
+    for family in sorted(priority, key=lambda family: family == session_family):
+        candidates = [f'{family}-{version}' for version in MODEL_FAMILIES[family]['versions']]
+        preferred = next((mid for mid in candidates if available and mid in available), candidates[0])
+        ordered_ids.append(preferred)
     if available:
-        ordered_ids = ([mid for mid in ordered_ids if mid in available]
-                       + [mid for mid in ordered_ids if mid not in available])
+        ordered_ids.sort(key=lambda mid: mid not in available)
+    diversified = priority[0] == session_family and ordered_ids[0].split('-')[0] != session_family
 
     def is_available(model_id):
         return None if available is None else model_id in available
@@ -252,10 +260,10 @@ def recommend_review(
 
     model_options = []
     for index, mid in enumerate(ordered_ids):
-        info = MODELS[mid]
+        info = MODEL_FAMILIES[mid.split('-')[0]]
         model_options.append({
-            'id': info['id'],
-            'name': info['name'],
+            'id': mid,
+            'name': _model_name(mid),
             'role': info['role'],
             'recommended': index == 0,
             'matches_session_model': mid == session_id,
@@ -305,9 +313,9 @@ def recommend_review(
         'session_model_disclosure': disclosure,
         'diversified_from_session': diversified,
         'model_reason': model_reason,
-        'recommended_model': MODELS[recommended_model_id]['name'],
+        'recommended_model': _model_name(recommended_model_id),
         'recommended_model_id': recommended_model_id,
-        'selected_model': MODELS[selected_model_id]['name'],
+        'selected_model': _model_name(selected_model_id),
         'selected_model_id': selected_model_id,
         'selected_model_matches_session': session_id is not None and selected_model_id == session_id,
         'availability_checked': available is not None,

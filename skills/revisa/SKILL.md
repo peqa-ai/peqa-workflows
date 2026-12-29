@@ -30,6 +30,8 @@ En toda revisión (`lite` y `deep`), aplica también [pruebas y blast radius](re
 
 Al llegar a tres pasadas, el padre decide si conviene una pasada extra según lo que dejó la última: arreglos de hallazgos materiales sin comprobar, cambios de comportamiento posteriores o hallazgos nuevos `high` o `critical`. Si el encargo no lo resuelve y hay quien responda, pregunta con la recomendación primero. La pasada extra se reserva con motivo y solicitante, queda registrada como `CR 4/3+` y se dirige a esos arreglos y hallazgos. Sin pasada extra, el padre verifica los cambios, ejecuta los checks pertinentes e informa qué evidencia cubre el estado final y qué quedó sin revisión independiente. Llegar a la guía no es aprobación.
 
+Si el proyecto exige su propia revisión, [contrasta su cobertura](../../references/efficient-execution.md#cuando-el-proyecto-tiene-su-propio-control-de-revisión). Respeta su política de publicación y conserva el consolidado local cuando prohíba comentarios adicionales.
+
 ## Una pasada
 
 1. Lanza al revisor con el modelo, el esfuerzo y la profundidad fijados, por la ruta de [modelos y runtime](references/reviewers.md). Si esa ruta falla antes de iniciar, el fallback autorizado es un subagente independiente del motor actual. Todo cambio de modelo o de esfuerzo se declara, con lo solicitado y lo efectivo. Un intento iniciado que falla seguido de otro revisor son dos ejecuciones del presupuesto.
@@ -48,6 +50,6 @@ Destino de salida según [publicar en el PR](references/report.md#publicar-en-el
 - **Si aún no existe PR:** conserva el informe estandarizado y el registro en local.
 - **Si se invocó directamente con una URL de PR (`revisa <link-del-PR>`):** publica una única revisión de GitHub (`COMMENT`) con el informe general estandarizado y comentarios en línea (`path:line`) en cada línea exacta del diff que falle validaciones, listando en el resumen general los hallazgos que caigan fuera del diff. Es una revisión de solo lectura sobre ese PR: las correcciones se aplican solo si el usuario las pide.
 
-Invocar `revisa` autoriza esa publicación, una vez por consolidado. Si el usuario pidió no publicar, conserva el informe en local y dilo.
+Invocar `revisa` autoriza esa publicación, una vez por consolidado. Si el usuario pidió no publicar o el proyecto prohíbe esa publicación, conserva el informe en local y dilo.
 
 Al publicar, usa revisiones de solo comentario (`COMMENT`): `APPROVE` y `REQUEST_CHANGES` cuentan en GitHub como la decisión de una persona y requieren que el usuario los pida de forma expresa. En repositorios públicos, redacta el impacto de un defecto de seguridad sin su vector de ataque y propón un aviso privado de seguridad del repositorio, porque el PR lo lee cualquiera antes de que exista el arreglo. Las correcciones cosméticas, de formato o documentación sin cambio de comportamiento no disparan otra pasada.

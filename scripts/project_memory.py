@@ -422,17 +422,67 @@ def collect(store, machine):
     return sorted(notes, key=lambda note: note["path"]), errors
 
 
-def retrieve(store, args):
-    exists = store.open()
-    notes, errors = collect(store, args.machine) if exists else ([], [])
+def terms(text):
+    return set(re.findall(r"[^\W_]+", folded(text)))
+
+
+def select_notes(notes, args):
+    """Rank whole notes within one store. A path is a hint, never a file to open."""
+    categories = {slug(category, "category") for category in args.category}
+    keywords = set()
+    for path in args.path:
+        short_text(path, "--path", 4096)
+        relative = Path(path)
+        if relative.is_absolute() or ".." in relative.parts or not terms(path):
+            raise MemoryFailure("--path must be a repository-relative path with searchable terms.")
+        keywords.update(terms(str(relative.parent)))
+        keywords.update(terms(relative.stem))
+    for query in args.query:
+        short_text(query, "--query", 4096)
+        if not terms(query):
+            raise MemoryFailure("--query must contain searchable terms.")
+        keywords.update(terms(query))
+    if not categories and not keywords:
+        raise MemoryFailure("Select a topic with --path, --category or --query.")
+
+    general, topics = [], []
+    for note in notes:
+        meta = note["metadata"]
+        if meta["category"] == "general" or any(folded(tag).strip() == "general" for tag in meta["tags"]):
+            general.append(note)
+            continue
+        labels = " ".join([meta["id"], meta["title"], *meta["tags"]])
+        context = " ".join([note["body"], meta["source"], meta["environment"] or "", meta["recheck"] or ""])
+        rank = (meta["category"] in categories, len(keywords & terms(meta["category"])),
+                len(keywords & terms(labels)), len(keywords & terms(context)))
+        if any(rank):
+            topics.append((rank, note))
+    # A stable sort preserves collect's path order on ties, including across pages.
+    topics.sort(key=lambda entry: entry[0], reverse=True)
+    return general + [note for _, note in topics], len(general)
+
+
+def matches_for(notes, args):
+    if args.action == "select":
+        return select_notes(notes, args)
     words = folded(args.query or "").split()
     matches = [note for note in notes
                if (not args.category or note["metadata"]["category"] == args.category)
                and all(word in folded(json.dumps(note["metadata"], ensure_ascii=False) + "\n" + note["body"])
                        for word in words)]
+    return matches, 0
+
+
+def retrieve(store, args):
+    exists = store.open()
+    notes, errors = collect(store, args.machine) if exists else ([], [])
+    matches, general = matches_for(notes, args)
     response = {"schema_version": 1, "store": store.relative, "store_exists": exists,
                 "machine": args.machine, "notice": NOTICE, "total_matches": len(matches),
                 "errors": errors[:20], "errors_total": len(errors), "errors_truncated": len(errors) > 20}
+    if args.action == "select":
+        response.update(general_matches=general, topic_matches=len(matches) - general,
+                        excluded=len(notes) - len(matches))
     if args.action == "catalog":
         counts = {}
         for note in matches:
@@ -450,6 +500,8 @@ def retrieve(store, args):
     def continuation():
         end = args.offset + len(items)
         more = end < len(matches)
+        if args.action == "select":
+            response["general_omitted"] = max(0, general - end)
         response.update(returned=len(items), has_more=more, next_offset=end if more else None,
                         complete=not errors and args.offset == 0 and not more)
 
@@ -468,7 +520,7 @@ def retrieve(store, args):
 def parser():
     result = argparse.ArgumentParser(description=__doc__)
     actions = result.add_subparsers(dest="action", required=True)
-    for name in ("save", "list", "catalog", "extract"):
+    for name in ("save", "list", "catalog", "extract", "select"):
         command = actions.add_parser(name)
         command.add_argument("--repo", required=True, help="Existing Git or plain project directory")
         command.add_argument("--memory-root", help="Store directory below --repo, relative or absolute")
@@ -485,13 +537,20 @@ def parser():
             command.add_argument("--recheck")
             command.add_argument("--expected-sha", help="SHA-256 from the last read, required for changed notes")
         else:
-            command.add_argument("--all", action="store_true", help="Include project and this machine only")
-            command.add_argument("--category")
-            command.add_argument("--query", help="Accent/case-insensitive keywords, all must match")
-            command.add_argument("--max-bytes", type=int, default=65536, help="Maximum JSON response bytes, 1024..1048576")
+            if name == "select":
+                command.add_argument("--path", action="append", default=[], help="Affected relative path, repeatable")
+                command.add_argument("--category", action="append", default=[], help="Relevant category, repeatable")
+                command.add_argument("--query", action="append", default=[], help="Topic keywords, any can match")
+            else:
+                command.add_argument("--all", action="store_true", help="Include project and this machine only")
+                command.add_argument("--category")
+                command.add_argument("--query", help="Accent/case-insensitive keywords, all must match")
+            command.add_argument("--max-bytes", type=int, default=12288 if name == "select" else 65536,
+                                 help="Maximum JSON response bytes, 1024..1048576")
             if name != "catalog":
                 command.add_argument("--offset", type=int, default=0)
-                command.add_argument("--limit", type=int, default=20, help="Page size, 1..100")
+                command.add_argument("--limit", type=int, default=5 if name == "select" else 20,
+                                     help="Page size, 1..100")
     return result
 
 
@@ -500,11 +559,12 @@ def main():
     store = None
     try:
         args.machine = slug(args.machine or default_machine(), "machine")
-        if args.action != "save":
+        if args.action in ("catalog", "list", "extract"):
             if not args.all and not args.category and not (args.query and args.query.strip()):
                 raise MemoryFailure("Select --all, --category, and/or a nonempty --query explicitly.")
             if args.category:
                 slug(args.category, "category")
+        if args.action != "save":
             if not 1024 <= args.max_bytes <= 1048576:
                 raise MemoryFailure("--max-bytes must be between 1024 and 1048576.")
             if args.action != "catalog" and (args.offset < 0 or not 1 <= args.limit <= 100):

@@ -230,6 +230,22 @@ def unique_keys(pairs):
     return result
 
 
+COUNTERS = frozenset(("agents", "compactions", "retests", "reviews", "tokens", "corrections", "deliverables"))
+LABELS = {"model": {"astra", "sol", "opus", "sonnet", "haiku", "neon", "other"},
+          "effort": {"low", "medium", "high", "xhigh", "max", "ultra"}}
+
+
+def validate_metrics(metrics, phase):
+    if phase not in ("completed", "failed") or not isinstance(metrics, dict) or not metrics:
+        raise ValueError("Invalid measurements")
+    for key, value in metrics.items():
+        if key in COUNTERS:
+            if type(value) is not int or not 0 <= value <= 10**12:
+                raise ValueError("Invalid count")
+        elif key not in LABELS or not isinstance(value, str) or value not in LABELS[key]:
+            raise ValueError("Invalid label")
+
+
 def validate_state(data):
     if (not isinstance(data, dict) or set(data) != {"schema", "enabled", "project_id", "events"}
             or type(data["schema"]) is not int or data["schema"] != 1
@@ -241,11 +257,13 @@ def validate_state(data):
     seen = set()
     for event in data["events"]:
         if (not isinstance(event, dict)
-                or set(event) != {"timestamp", "invocation_id", "skill", "runtime", "phase"}
+                or set(event) - {"metrics"} != {"timestamp", "invocation_id", "skill", "runtime", "phase"}
                 or canonical_skill(event["skill"]) not in SKILLS or event["runtime"] not in RUNTIMES
                 or event["phase"] not in PHASES or not isinstance(event["timestamp"], str)
                 or not TIMESTAMP_PATTERN.fullmatch(event["timestamp"])):
             raise ValueError("Invalid event")
+        if "metrics" in event:
+            validate_metrics(event["metrics"], event["phase"])
         datetime.strptime(event["timestamp"], "%Y-%m-%dT%H:%M:%S.%fZ")
         invocation = random_id(event["invocation_id"])
         identity = (canonical_skill(event["skill"]), event["runtime"])
@@ -298,6 +316,7 @@ def save_state(directory, data):
 def summarize(data, since):
     totals = {phase: 0 for phase in PHASES}
     groups = {}
+    measured = {}
     for event in data["events"] if data else ():
         if since is not None and event["timestamp"][:10] < since:
             continue
@@ -306,13 +325,31 @@ def summarize(data, since):
                                          **{phase: 0 for phase in PHASES}})
         group[event["phase"]] += 1
         totals[event["phase"]] += 1
+        if "metrics" in event:
+            metrics = event["metrics"]
+            labels = {name: metrics.get(name, "unknown") for name in LABELS}
+            row = measured.setdefault((*key, event["phase"], *labels.values()),
+                                      {"skill": key[0], "runtime": key[1], "phase": event["phase"],
+                                       **labels, "samples": 0})
+            row["samples"] += 1
+            for name in COUNTERS.intersection(metrics):
+                counter = row.setdefault(name, {"observed": 0, "sum": 0})
+                counter["observed"] += 1
+                counter["sum"] += metrics[name]
     return {"enabled": bool(data and data["enabled"]), "scope": SCOPE, "since": since,
+            **({"measurements": [measured[k] for k in sorted(measured)]} if measured else {}),
             "totals": totals, "groups": [groups[key] for key in sorted(groups)]}
 
 
-def execute(action, repo, *, skill=None, runtime=None, phase=None, invocation_id=None, since=None):
+def execute(action, repo, *, skill=None, runtime=None, phase=None, invocation_id=None, since=None, metrics=None):
     """Execute a CLI operation and return its JSON-ready result without printing."""
     validate_arguments(action, repo, skill, runtime, phase, invocation_id, since)
+    if metrics is not None:
+        try:
+            metrics = json.loads(metrics, object_pairs_hook=unique_keys)
+            validate_metrics(metrics, phase)
+        except (ValueError, TypeError, RecursionError):
+            raise UsageError("INVALID_ARGUMENTS") from None
     try:
         with storage(repo, create=action == "enable") as directory:
             with locked(directory, create=action == "enable") as acquired:
@@ -348,7 +385,8 @@ def execute(action, repo, *, skill=None, runtime=None, phase=None, invocation_id
                     raise UsageError("EVENT_LIMIT_REACHED")
                 data["events"].append({"timestamp": datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z"),
                                        "invocation_id": invocation_id, "skill": skill,
-                                       "runtime": runtime, "phase": phase})
+                                       "runtime": runtime, "phase": phase,
+                                       **({"metrics": metrics} if metrics else {})})
                 save_state(directory, data)
                 return {"status": "recorded"}
     except OSError as error:
@@ -375,6 +413,7 @@ def main(argv=None):
             if action == "record":
                 command.add_argument("--skill", required=True, choices=SKILLS)
                 command.add_argument("--runtime", required=True, choices=RUNTIMES)
+                command.add_argument("--metrics", help="Optional observed counters and labels as a JSON object at close")
                 command.add_argument("--phase", required=True, choices=PHASES)
                 command.add_argument("--invocation-id", required=True, help="Fresh random UUIDv4, reused only across this invocation's phases")
             if action == "summary":

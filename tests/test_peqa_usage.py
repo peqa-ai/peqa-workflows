@@ -557,5 +557,32 @@ class UsageTests(unittest.TestCase):
         self.assertFalse((self.root / "peqa").exists())
 
 
+    def test_metrics_are_optional_observed_and_once_per_close(self):
+        key = str(uuid.uuid4())
+        args = ["--skill", "dirige", "--phase", "completed", "--runtime", "t3-codex",
+                "--invocation-id", key, "--metrics", '{"model":"astra","effort":"high","agents":2,"retests":0}']
+        self.assertEqual(self.ok("record", *args)["status"], "skipped")
+        self.assertFalse(self.location.exists())
+        self.ok("enable")
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            statuses = list(pool.map(lambda _: self.ok("record", *args)["status"], range(2)))
+        self.assertCountEqual(statuses, ["recorded", "duplicate"])
+        self.assertEqual(self.ok("summary")["measurements"], [
+            {"skill": "dirige", "runtime": "t3-codex", "phase": "completed",
+             "model": "astra", "effort": "high", "samples": 1,
+             "agents": {"observed": 1, "sum": 2}, "retests": {"observed": 1, "sum": 0}}])
+        self.assertEqual(self.ok("summary", "--since", "2099-01-01").get("measurements", []), [])
+
+    def test_metrics_reject_content_and_invalid_values(self):
+        self.ok("enable")
+        for raw in ('{"prompt":"private"}', '{"model":"private"}', '{"effort":"private"}',
+                    '{"agents":-1}', '{"agents":true}', '{"agents":1,"agents":2}', 'null',
+                    '{"tokens":10000000000000}', '[]', '{}', '{"tokens":0.5}'):
+            code, output = self.invoke("record", "--skill", "dirige", "--phase", "completed",
+                "--runtime", "codex", "--invocation-id", str(uuid.uuid4()), "--metrics", raw)
+            self.assertEqual((code, output), (2, {"error": "INVALID_ARGUMENTS"}))
+        self.assertEqual(self.ok("status")["event_count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
