@@ -30,7 +30,7 @@ class Parser(argparse.ArgumentParser):
 
 def parse(argv):
     parser = Parser(allow_abbrev=False)
-    parser.add_argument("action", choices=("run", "verify"))
+    parser.add_argument("action", choices=("run", "verify", "find"))
     parser.add_argument("--repo", required=True)
     parser.add_argument("--environment", required=True)
     parser.add_argument("--cwd", default=".")
@@ -129,7 +129,7 @@ def inputs(args):
             "invocation_sha256": hashlib.sha256(encode(identity)).hexdigest()}
 
 
-def location(args, stack):
+def location(args, stack, slot):
     """Pin the common Git directory and private children, rejecting aliases."""
     common = storage.common_directory(args.root)
     fd = os.open(common.anchor, storage.DIR_FLAGS)
@@ -140,19 +140,26 @@ def location(args, stack):
     storage.directory_owner(fd, group_writable=True)
     base = common / "peqa" / "evidence"
     create = args.action == "run"
+    for name in ("peqa", "evidence"):
+        fd = storage.open_child(fd, name, create=create, private=name == "evidence")
+        stack.callback(os.close, fd)
     if create:
         key = uuid.uuid4().hex
+        os.mkdir(key, 0o700, dir_fd=fd)
     else:
+        if args.action == "find":
+            with private_file(fd, slot) as pointer:
+                target = pointer.read(4097)
+            if not re.fullmatch(rb"[a-f0-9]{32}/[a-f0-9]{64}\.json", target):
+                raise ValueError
+            args.receipt = base / target.decode("ascii")
         key = args.receipt.parent.name
         if (not re.fullmatch(r"[a-f0-9]{32}", key) or args.receipt.parent != base / key
                 or not re.fullmatch(r"[a-f0-9]{64}\.json", args.receipt.name)):
             raise ValueError
-    for name in ("peqa", "evidence", key):
-        if name == key and create:
-            os.mkdir(key, 0o700, dir_fd=fd)
-        fd = storage.open_child(fd, name, create=create and name != key, private=name != "peqa")
-        stack.callback(os.close, fd)
-    return base / key, fd
+    folder = storage.open_child(fd, key, private=True)
+    stack.callback(os.close, folder)
+    return base / key, folder, fd
 
 
 def private_file(folder, name, create=False):
@@ -207,15 +214,82 @@ def execute(args, log):
         return result, "signal" if code < 0 else "exited"
 
 
+UNITTEST = {b"failures": "failed", b"errors": "errors", b"skipped": "skipped",
+            b"expected failures": "xfailed", b"unexpected successes": "unexpected_successes"}
+PYTEST = {b"passed": "passed", b"failed": "failed", b"skipped": "skipped", b"xfailed": "xfailed",
+          b"xpassed": "xpassed", b"error": "errors", b"errors": "errors", b"warning": "warnings",
+          b"warnings": "warnings", b"deselected": "deselected", b"rerun": "rerun"}
+
+
+def counters(text, names):
+    counts = {}
+    for part in text.split(b", "):
+        if names is PYTEST:
+            number, _, label = part.partition(b" ")
+        else:
+            label, _, number = part.partition(b"=")
+        key = names.get(label)
+        if not key or key in counts or not re.fullmatch(rb"\d{1,9}", number):
+            return None
+        counts[key] = int(number)
+    return counts
+
+
+def test_results(tail):
+    """Allow only recognized labels and small integers out of the private log."""
+    lines = re.sub(rb"\x1b\[[0-9;]*m", b"", tail).splitlines()
+    following = b""
+    for line in reversed(lines):
+        if not line:
+            continue
+        match = re.fullmatch(rb"Ran (\d{1,9}) tests? in [0-9.]+s", line)
+        if match:
+            result = re.fullmatch(rb"(OK|FAILED)(?: \((.+)\))?", following)
+            counts = counters(result[2], UNITTEST) if result and result[2] else {}
+            failed = result is not None and result[1] == b"FAILED"
+            yield "unittest", int(match[1]), counts or {}, failed
+        following = line
+        match = re.fullmatch(rb"(.+) in \d+(?:\.\d+)?s(?: \([\d:]+\))?", line.strip(b"= "))
+        if match:
+            if match[1] == b"no tests ran":
+                yield "pytest", 0, {}, False
+            counts = counters(match[1], PYTEST)
+            if counts:
+                total = sum(counts.get(k, 0) for k in ("passed", "failed", "skipped", "xfailed", "xpassed"))
+                yield "pytest", total, counts, bool(counts.get("failed") or counts.get("errors"))
+
+
 def summary(log):
     log.seek(0)
     checksum = digest(log)
     size = log.tell()
     log.seek(max(0, size - 8192))
-    # Expose only a numeric unittest count, never lines, paths or command arguments.
-    matches = re.findall(rb"(?m)^Ran (\d{1,9}) tests? in [0-9.]+s\r?$", log.read())
-    return {"log_sha256": checksum, "log_bytes": size,
-            "tests_run": int(matches[-1]) if matches else None}
+    # A later success cannot hide an empty or failed suite from the same command.
+    results = test_results(log.read(8192))
+    latest = next(results, (None, None, {}, False))
+    runner, total, counts, failed = latest
+    if total and not failed:
+        runner, total, counts, failed = next((r for r in results if r[1] == 0 or r[3]), latest)
+    return {"log_sha256": checksum, "log_bytes": size, "runner": runner,
+            "tests_run": total, "counts": counts, "runner_failed": failed}
+
+
+def matches_summary(log, record, observed):
+    if record["version"] == 1:
+        # Check the original schema too, without rereading a long log.
+        log.seek(max(0, observed["log_bytes"] - 8192))
+        matches = re.findall(rb"(?m)^Ran (\d{1,9}) tests? in [0-9.]+s\r?$", log.read(8192))
+        count = int(matches[-1]) if matches else None
+        if count == 0:
+            return False
+        observed = {"log_sha256": observed["log_sha256"], "log_bytes": observed["log_bytes"],
+                    "tests_run": count}
+    return encode(record["summary"]) == encode(observed)
+
+
+def reusable(record, observed):
+    return (record["status"] == "exited" and record["exit_code"] == 0 and record["stable"] is True
+            and observed["tests_run"] != 0 and not observed["runner_failed"])
 
 
 ERRORS = (OSError, ValueError, RuntimeError, subprocess.SubprocessError, storage.UsageError)
@@ -224,24 +298,38 @@ ERRORS = (OSError, ValueError, RuntimeError, subprocess.SubprocessError, storage
 def main(argv):
     args = parse(argv)
     before = inputs(args)
+    # Only 256 hints across all worktrees. Collisions evict, never authenticate.
+    slot = hashlib.sha256(encode(before)).hexdigest()[:2] + ".latest"
     with ExitStack() as stack:
-        directory, folder = location(args, stack)
+        try:
+            directory, folder, parent = location(args, stack, slot)
+        except FileNotFoundError:
+            if args.action != "find":
+                raise
+            print(json.dumps({"reusable": False}))
+            return 1
         log_path = directory / "output.log"
-        if args.action == "verify":
+        if args.action != "run":
             with private_file(folder, args.receipt.name) as receipt:
                 raw = receipt.read(4097)
             if hashlib.sha256(raw).hexdigest() != args.receipt.stem:
                 raise ValueError
             record = json.loads(raw, object_pairs_hook=storage.unique_keys)
             if (type(record["exit_code"]) is not int or not 0 <= record["exit_code"] <= 255
-                    or type(record["version"]) is not int or record["version"] != 1):
+                    or type(record["version"]) is not int or record["version"] not in (1, 2)):
                 raise ValueError
+            if args.action == "find" and record["inputs"] != before:
+                print(json.dumps({"reusable": False}))
+                return 1
             with private_file(folder, log_path.name) as log:
                 observed = summary(log)
-            valid = (record["status"] == "exited" and record["exit_code"] == 0 and observed["tests_run"] != 0
-                     and record["stable"] is True and record["inputs"] == before
-                     and record["summary"] == observed)
-            print(json.dumps({"reusable": valid, "exit_code": record["exit_code"], **observed}))
+                valid = (reusable(record, observed) and record["inputs"] == before
+                         and matches_summary(log, record, observed))
+            response = {"reusable": valid, "exit_code": record["exit_code"], **observed}
+            if args.action == "find":
+                response.update(receipt=str(args.receipt), log=str(log_path), head=before["head"],
+                                finished=datetime.fromisoformat(record["finished"]).isoformat())
+            print(json.dumps(response))
             return 0 if valid else 1
 
         start = time.monotonic()
@@ -253,17 +341,21 @@ def main(argv):
             stable = before == inputs(args)
         except ERRORS:
             stable = False
-        record = {"version": 1, "inputs": before, "stable": stable, "exit_code": code,
+        record = {"version": 2, "inputs": before, "stable": stable, "exit_code": code,
                   "status": status, "summary": observed, "seconds": elapsed,
                   "finished": datetime.now(timezone.utc).isoformat()}
         raw = encode(record)
         name = hashlib.sha256(raw).hexdigest() + ".json"
         with private_file(folder, name, create=True) as receipt:
             receipt.write(raw)
+        # Publish the completed receipt atomically, including unsuccessful runs.
+        with private_file(folder, "pointer", create=True) as pointer:
+            pointer.write(f"{directory.name}/{name}".encode("ascii"))
+        os.replace("pointer", slot, src_dir_fd=folder, dst_dir_fd=parent)
         print(json.dumps({"receipt": str(directory / name), "log": str(log_path),
                           "head": before["head"], "stable": stable, "exit_code": code,
                           "status": status, "seconds": elapsed, **observed,
-                          "reusable": status == "exited" and stable and code == 0 and observed["tests_run"] != 0}))
+                          "reusable": reusable(record, observed)}))
         return code
 
 

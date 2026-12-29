@@ -183,6 +183,38 @@ class ProjectMemoryTests(unittest.TestCase):
         for item in result["items"]:
             self.assertEqual(item, receipts[item["path"]])
 
+    def test_select_prefers_specific_paths_to_common_metadata_across_pages(self):
+        self.save("general", category="general")
+        self.save("explicit", category="review")
+        self.save("app-server", "See draft_stock_move or stock_move_old.", category="app")
+        self.save("leaf", "Use `stock_move`.")
+        self.save("suffix", "See services/stock_move.py.")
+        self.save("whole", source="app-server/services/STOCK_MOVE.py:48")
+        hints = ("--path", "app-server/services/stock_move.py", "--category", "review")
+        first = self.run_cli("select", *hints, "--limit", "3")
+        second = self.run_cli("select", *hints, "--offset", str(first["next_offset"]))
+        self.assertEqual([n["metadata"]["id"] for n in first["items"] + second["items"]],
+                         ["general", "explicit", "whole", "suffix", "leaf", "app-server"])
+        self.assertEqual(first["topic_matches"], 5)
+        self.assertFalse(second["has_more"])
+
+    def test_explicit_topic_survives_a_frequent_service_path(self):
+        self.save("release", "Distribution checklist.", category="ios", tags="pilot")
+        for n in range(6):
+            self.save(f"other-{n}", "See product-ios/src/theme", category="ios")
+        result = self.run_cli("select", "--path", "product-ios", "--query", "pilot")
+        self.assertEqual(result["items"][0]["metadata"]["id"], "release")
+        self.assertEqual(result["topic_matches"], 7)
+
+    def test_select_weights_words_by_visible_note_frequency_without_repetition(self):
+        self.save("usual", "Shipping", category="shipping")
+        self.save("also", "Shipping")
+        self.save("specific", "Arancel " * 100)
+        for identifier in ("hidden", "foreign"):
+            self.save(identifier, "Arancel", scope="machine", machine="laptop-b")
+        result = self.run_cli("select", "--query", "shipping shipping ARANCEL")
+        self.assertEqual([n["metadata"]["id"] for n in result["items"]], ["specific", "usual", "also"])
+
     def test_select_distinguishes_absence_no_hits_and_unreadable_notes(self):
         absent = self.run_cli("select", "--query", "exportación")
         self.assertFalse(absent["store_exists"])

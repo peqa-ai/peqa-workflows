@@ -573,6 +573,17 @@ class UsageTests(unittest.TestCase):
              "agents": {"observed": 1, "sum": 2}, "retests": {"observed": 1, "sum": 0}}])
         self.assertEqual(self.ok("summary", "--since", "2099-01-01").get("measurements", []), [])
 
+    def test_unit_cost_pairs_each_observed_numerator_and_denominator(self):
+        self.ok("enable")
+        for metrics in [{"tokens": 15, "deliverables": 2}, {"tokens": 5, "deliverables": 1},
+                        {"tokens": 100}, {"deliverables": 30}, {"tokens": 45, "deliverables": 0}]:
+            self.ok("record", "--skill", "dirige", "--runtime", "codex", "--phase", "completed",
+                    "--invocation-id", str(uuid.uuid4()), "--metrics", json.dumps(metrics))
+        row = self.ok("summary")["measurements"][0]
+        self.assertEqual(row["paired"], {"samples": 3, "tokens": 65, "deliverables": 3,
+                                          "tokens_per_deliverable": 65 / 3})
+        self.assertEqual(row["samples"], 5)
+
     def test_metrics_reject_content_and_invalid_values(self):
         self.ok("enable")
         for raw in ('{"prompt":"private"}', '{"model":"private"}', '{"effort":"private"}',

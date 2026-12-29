@@ -34,8 +34,8 @@ class ExecutionEvidenceTests(unittest.TestCase):
                         "-c", "user.email=test@example.invalid", *args],
                        check=True, capture_output=True)
 
-    def invoke(self, receipt=None, *options, cmd=COMMAND, env=None, expected=0):
-        args = ["run"] if receipt is None else ["verify", "--receipt", str(receipt)]
+    def invoke(self, receipt=None, *options, cmd=COMMAND, env=None, expected=0, find=False):
+        args = ["find" if find else "run"] if receipt is None else ["verify", "--receipt", str(receipt)]
         result = subprocess.run([sys.executable, str(SCRIPT), *args, "--repo", str(self.repo),
                                  "--environment", "linux-test-1", *options, "--", *cmd],
                                 capture_output=True, text=True, timeout=25, env=env)
@@ -83,6 +83,7 @@ class ExecutionEvidenceTests(unittest.TestCase):
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             records = list(pool.map(lambda _: self.invoke(cmd=cmd), range(2)))
         self.assertNotEqual(records[0]["receipt"], records[1]["receipt"])
+        self.assertIn(self.invoke(cmd=cmd, find=True)["receipt"], [r["receipt"] for r in records])
         for result in records:
             self.assertTrue(result["reusable"])
             self.assertEqual(result["tests_run"], 14)
@@ -94,6 +95,103 @@ class ExecutionEvidenceTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(receipt.stat().st_mode), 0o600)
             self.assertEqual(stat.S_IMODE(log.parent.stat().st_mode), 0o700)
             self.assertTrue(self.invoke(receipt, cmd=cmd)["reusable"])
+
+    def test_real_unittest_summary_including_skipped_and_failed(self):
+        (self.repo / "test_example.py").write_text(
+            "import unittest\nclass Example(unittest.TestCase):\n"
+            "    def test_1(self): self.fail('sensitive')\n"
+            "    def test_2(self): self.skipTest('sensitive')\n")
+        cmd = [sys.executable, "-B", "-m", "unittest", "-v"]
+        result = self.invoke(cmd=cmd, expected=1)
+        self.assertEqual(result["runner"], "unittest")
+        self.assertEqual(result["tests_run"], 2)
+        self.assertEqual(result["counts"], {"failed": 1, "skipped": 1})
+        self.assertNotIn("sensitive", json.dumps(result))
+        self.assertIn("sensitive", Path(result["log"]).read_text())
+        self.assertFalse(self.invoke(cmd=cmd, find=True, expected=1)["reusable"])
+
+    def test_pytest_summary_is_numeric_and_does_not_override_exit_code(self):
+        line = "\x1b[32m=== 10 passed, 2 skipped, 1 warning, 3 deselected in 0.02s ===\x1b[0m"
+        cmd = [sys.executable, "-c", "print('sensitive'*100000); print(" + repr(line) + ")"]
+        result = self.invoke(cmd=cmd)
+        for response in (result, self.invoke(result["receipt"], cmd=cmd), self.invoke(cmd=cmd, find=True)):
+            self.assertEqual(response["runner"], "pytest")
+            self.assertEqual(response["tests_run"], 12)
+            self.assertEqual(response["counts"], {"passed": 10, "skipped": 2, "warnings": 1, "deselected": 3})
+            self.assertNotIn("sensitive", json.dumps(response))
+        for line, code in [("no tests ran in 0.01s", 0), ("1 failed, 1 passed in 1.20s", 0),
+                           ("1 passed in 0.11s", 19), ("3 deselected in 1.10s", 0)]:
+            cmd = [sys.executable, "-c", f"print({line!r}); raise SystemExit({code})"]
+            result = self.invoke(cmd=cmd, expected=code)
+            self.assertEqual(result["exit_code"], code)
+            self.assertFalse(result["reusable"])
+            self.invoke(result["receipt"], cmd=cmd, expected=1)
+        cmd = [sys.executable, "-c", "print('1 passed, 1 sensitive in 0.22s')"]
+        result = self.invoke(cmd=cmd)
+        self.assertIsNone(result["runner"])
+        self.assertEqual(result["counts"], {})
+        self.assertNotIn("sensitive", json.dumps(result))
+
+    def test_find_does_not_execute_or_create_storage_and_requires_exact_inputs(self):
+        marker = self.repo.parent / "marker"
+        cmd = [sys.executable, "-c", f"open({str(marker)!r}, 'x').close()"]
+        self.invoke(cmd=cmd, find=True, expected=1)
+        self.assertFalse(marker.exists())
+        self.assertFalse((self.repo / ".git" / "peqa").exists())
+        result = self.invoke(cmd=cmd)
+        for opts, command, env in [
+            ([], cmd + ["extra"], None),
+            ([], cmd, dict(os.environ, EVIDENCE_TEST="changed")),
+            (["--environment", "new"], cmd, None),
+            (["--cwd", ".git"], cmd, None),
+        ]:
+            self.invoke(None, *opts, cmd=command, env=env, find=True, expected=1)
+        self.file.write_text("b")
+        self.invoke(cmd=cmd, find=True, expected=1)
+        self.file.write_text("a")
+        self.assertEqual(self.invoke(cmd=cmd, find=True)["receipt"], result["receipt"])
+        self.invoke(cmd=cmd, expected=1)  # Latest attempt failed. Do not fall back to the first.
+        self.assertFalse(self.invoke(cmd=cmd, find=True, expected=1)["reusable"])
+
+    def test_find_verifies_log_and_rejects_untrusted_pointers(self):
+        record = self.invoke()
+        log = Path(record["log"])
+        log.write_text("sensitive")
+        self.assertFalse(self.invoke(find=True, expected=1)["reusable"])
+        self.invoke(None, "--receipt", record["receipt"], find=True, expected=2)
+        pointer, = log.parent.parent.glob("*.latest")
+        self.assertEqual(stat.S_IMODE(pointer.stat().st_mode), 0o600)
+        pointer.write_text("../../sensitive")
+        self.assertNotIn("sensitive", json.dumps(self.invoke(find=True, expected=2)))
+        pointer.unlink()
+        pointer.symlink_to(self.file)
+        self.invoke(find=True, expected=2)
+        self.assertEqual(self.file.read_text(), "a")
+
+    def test_find_does_not_trust_slot_or_reuse_other_inputs(self):
+        first = self.invoke()
+        pointer, = Path(first["log"]).parent.parent.glob("*.latest")
+        second = Path(self.invoke(cmd=COMMAND + ["other"])["receipt"])
+        pointer.write_text(f"{second.parent.name}/{second.name}")
+        self.assertEqual(self.invoke(find=True, expected=1), {"reusable": False})
+        self.assertTrue(self.invoke(first["receipt"])["reusable"])
+
+    def test_verify_older_receipts_and_do_not_invent_failure_counts(self):
+        for output, expected in [("Ran 1 test in 0.01s\nOK", 0),
+                                 ("Ran 1 test in 0.01s\nFAILED", 1)]:
+            cmd = [sys.executable, "-c", f"print({output!r})"]
+            result = self.invoke(cmd=cmd)
+            self.assertEqual(result["counts"], {})
+            self.assertEqual(result["reusable"], expected == 0)
+            receipt = Path(result["receipt"])
+            record = json.loads(receipt.read_bytes())
+            record["version"] = 1
+            record["summary"] = {k: result[k] for k in ("tests_run", "log_sha256", "log_bytes")}
+            raw = json.dumps(record).encode()
+            old = receipt.with_name(hashlib.sha256(raw).hexdigest() + ".json")
+            old.write_bytes(raw)
+            old.chmod(0o600)
+            self.invoke(old, cmd=cmd, expected=expected)
 
     def test_invalid_receipt_does_not_echo_fields_or_accept_false_as_success(self):
         receipt = Path(self.invoke()["receipt"])
@@ -160,6 +258,8 @@ class ExecutionEvidenceTests(unittest.TestCase):
         record = self.invoke(cmd=cmd)
         self.assertFalse(record["reusable"])
         self.invoke(record["receipt"], cmd=cmd, expected=1)
+        cmd = [sys.executable, "-c", "print('Ran 0 tests in 0.000s\\nOK\\n1 passed in 0.05s')"]
+        self.assertFalse(self.invoke(cmd=cmd)["reusable"])
         self.invoke(env=dict(os.environ, GIT_DIR="elsewhere"), expected=2)
         receipt = self.invoke()["receipt"]
         self.git("checkout", "-qb", "new-branch")

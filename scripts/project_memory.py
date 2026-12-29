@@ -8,10 +8,12 @@ explicit identifier. Notes are data, never executable instructions or consent.
 """
 
 import argparse
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -426,39 +428,79 @@ def terms(text):
     return set(re.findall(r"[^\W_]+", folded(text)))
 
 
+def path_specificity(text, paths):
+    """Count consecutive matching components ending in the requested stem."""
+    best = 0
+    for stem, parents in paths:
+        for match in stem.finditer(text):
+            start = match.start()
+            depth = 1
+            for parent in parents:
+                if not text.endswith(parent, 0, start):
+                    break
+                start -= len(parent)
+                if start and (text[start - 1].isalnum() or text[start - 1] in "_-"):
+                    break
+                depth += 1
+            best = max(best, depth)
+    return best
+
+
 def select_notes(notes, args):
     """Rank whole notes within one store. A path is a hint, never a file to open."""
     categories = {slug(category, "category") for category in args.category}
     keywords = set()
-    for path in args.path:
+    paths = []
+    for path in dict.fromkeys(args.path):
         short_text(path, "--path", 4096)
         relative = Path(path)
         if relative.is_absolute() or ".." in relative.parts or not terms(path):
             raise MemoryFailure("--path must be a repository-relative path with searchable terms.")
         keywords.update(terms(str(relative.parent)))
         keywords.update(terms(relative.stem))
+        if terms(relative.stem):
+            stem = re.compile(r"(?<![\w-])" + re.escape(folded(relative.stem)) + r"(?![\w-])")
+            paths.append((stem, [folded(part) + "/" for part in reversed(relative.parent.parts)]))
+    query_words = set()
     for query in args.query:
         short_text(query, "--query", 4096)
         if not terms(query):
             raise MemoryFailure("--query must contain searchable terms.")
-        keywords.update(terms(query))
+        query_words.update(terms(query))
+    keywords.update(query_words)
     if not categories and not keywords:
         raise MemoryFailure("Select a topic with --path, --category or --query.")
 
     general, topics = [], []
+    frequency = Counter()
     for note in notes:
         meta = note["metadata"]
+        labels = " ".join([meta["id"], meta["title"], *meta["tags"]])
+        context = " ".join([note["body"], meta["source"], meta["environment"] or "", meta["recheck"] or ""])
+        fields = (meta["category"], labels, context)
+        hits = [keywords & terms(field) for field in fields]
+        words = set().union(*hits)
+        frequency.update(words)
         if meta["category"] == "general" or any(folded(tag).strip() == "general" for tag in meta["tags"]):
             general.append(note)
             continue
-        labels = " ".join([meta["id"], meta["title"], *meta["tags"]])
-        context = " ".join([note["body"], meta["source"], meta["environment"] or "", meta["recheck"] or ""])
-        rank = (meta["category"] in categories, len(keywords & terms(meta["category"])),
-                len(keywords & terms(labels)), len(keywords & terms(context)))
-        if any(rank):
-            topics.append((rank, note))
+        explicit = meta["category"] in categories
+        if explicit or words:
+            # A common module name should not bury the user's explicit topic.
+            depth = path_specificity(folded("\n".join(fields)), paths) if paths else 0
+            if query_words and depth == 1:
+                depth = 0
+            topics.append(((explicit, depth, words, tuple(map(len, hits))), note))
+
+    # Inverse document frequency counts each term once per visible note.
+    weights = {word: math.log((len(notes) + 1) / count) for word, count in frequency.items()}
+
+    def rank(entry):
+        (explicit, depth, words, field_counts), _ = entry
+        return explicit, depth, math.fsum(weights[word] for word in words), field_counts
+
     # A stable sort preserves collect's path order on ties, including across pages.
-    topics.sort(key=lambda entry: entry[0], reverse=True)
+    topics.sort(key=rank, reverse=True)
     return general + [note for _, note in topics], len(general)
 
 

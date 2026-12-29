@@ -336,6 +336,16 @@ def summarize(data, since):
                 counter = row.setdefault(name, {"observed": 0, "sum": 0})
                 counter["observed"] += 1
                 counter["sum"] += metrics[name]
+            if "tokens" in metrics and "deliverables" in metrics:
+                paired = row.setdefault("paired", {"samples": 0, "tokens": 0, "deliverables": 0})
+                paired["samples"] += 1
+                paired["tokens"] += metrics["tokens"]
+                paired["deliverables"] += metrics["deliverables"]
+    for row in measured.values():
+        if "paired" in row:
+            paired = row["paired"]
+            count = paired["deliverables"]
+            paired["tokens_per_deliverable"] = paired["tokens"] / count if count else None
     return {"enabled": bool(data and data["enabled"]), "scope": SCOPE, "since": since,
             **({"measurements": [measured[k] for k in sorted(measured)]} if measured else {}),
             "totals": totals, "groups": [groups[key] for key in sorted(groups)]}
