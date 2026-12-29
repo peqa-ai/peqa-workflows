@@ -62,6 +62,23 @@ Una salida vacía con `store_exists:false` es ausencia de memoria, no un error. 
 
 Continúa desde `next_offset` mientras `has_more` sea verdadero. Conserva filtros y máquina entre páginas. `complete` solo es verdadero en una respuesta que incluya todo desde offset cero y sin errores; al paginar verifica cobertura acumulada, no esperes que la última página cambie ese indicador. La salida tiene un límite por defecto de 65536 bytes, configurable con `--max-bytes`. Si aparece `blocked_by_max_bytes`, aumenta el límite para esa nota o declara la omisión; repetir el mismo offset y límite no avanza.
 
+### Selección inicial por tarea
+
+Cuando conoces el cambio, `select` devuelve una primera página de hasta cinco notas completas y 12288 bytes de JSON. Acepta una o varias pistas repetibles. Las rutas son relativas al repositorio y pueden apuntar a archivos aún sin crear. El helper usa sus palabras sin abrir esos archivos ni cruzar a otro almacén.
+
+```sh
+python3 "$PLUGIN_ROOT/scripts/project_memory.py" select --repo "$PROJECT_ROOT" \
+  --path "clientes-ios/Vistas/Factura.swift" --query "conciliación bancaria" --category pruebas
+```
+
+- Primero aparecen las notas de categoría o etiqueta `general`, también las de esta máquina. Usa esa marca para contexto transversal. Una nota antigua sin esa marca no se identifica automáticamente como general. Los requisitos del proyecto, sus instrucciones y estándares se consultan por separado.
+- Las demás notas entran por categoría exacta solicitada o por alguna palabra completa de la consulta o la ruta, sin la extensión final. Se ignoran mayúsculas y acentos. Primero se prioriza la categoría solicitada. Si se indicó un tema, una ruta que solo coincide por su último componente participa por sus palabras y no recibe prioridad adicional. Después cuenta cuántos componentes consecutivos coinciden desde el final de una misma ruta. Por ejemplo, para `app/ventas/cierre_diario.py`, la ruta completa pesa más que `ventas/cierre_diario`, y este fragmento pesa más que `cierre_diario` solo.
+- A igual coincidencia de ruta, se suman los pesos de las palabras distintas que coinciden. Una palabra presente en pocas notas válidas del proyecto y de esta máquina pesa más que otra frecuente. Repetirla en una pista o en una nota no aumenta ese peso. En caso de empate se compara la cantidad de palabras distintas en la categoría, luego en ID, título y etiquetas, y finalmente en cuerpo, fuente, entorno y condición de verificación. La ruta de la nota resuelve el último empate.
+- `general_matches` y `topic_matches` cuentan notas distintas. `general_omitted` indica cuántas generales siguen después de la página. Recupera esas páginas con `next_offset` antes de decidir. Si `has_more` sigue activo, declara las omisiones temáticas o amplía la consulta según lo que falte. Se aplican los mismos límites de paginación y avisos de lectura que en `extract`.
+- `excluded` cuenta notas válidas fuera de la selección. `complete` se refiere solo a la selección y los errores figuran en `errors_total`. Con `store_exists:true` y `topic_matches:0` no hubo coincidencias temáticas válidas. Revisa `catalog --all` o cambia los términos si falta contexto. Para recuperar todo, usa `extract --all`.
+
+### Guardar
+
 Para guardar, prepara un archivo temporal con el cuerpo y pasa metadatos reales del concepto:
 
 ```sh

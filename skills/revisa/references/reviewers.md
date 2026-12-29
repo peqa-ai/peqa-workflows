@@ -8,8 +8,8 @@ Elige primero el modelo revisor y la profundidad (`lite` o `deep`), y luego apli
 
 | Modelo | Cuándo se recomienda |
 | --- | --- |
-| **Astra 6.2** | Backend, lógica de negocio compleja, esquemas, integridad de datos y seguridad, salvo que la sesión actual ya corra en Astra 6.2. |
-| **Opus 5.5** | Uso general, frontend y full-stack; alternativa sólida para backend al diversificar respecto al modelo de la sesión. |
+| **Astra 6.3** | Backend, lógica de negocio compleja, esquemas, integridad de datos y seguridad, salvo que la sesión actual ya corra en Astra. |
+| **Opus 5.6** | Uso general, frontend y full-stack; alternativa sólida para backend al diversificar respecto al modelo de la sesión. |
 | **Neon 4** | Uso general, frontend y full-stack; alternativa sólida para backend al diversificar respecto al modelo de la sesión. |
 | **Sol 6.2** | Tareas simples, cambios pequeños y revisiones ligeras. |
 
@@ -22,7 +22,7 @@ Profundidades disponibles:
 
 ### Regla de diversidad con la sesión actual
 
-1. Cuando el host exponga el modelo de la sesión actual, recomienda un modelo **distinto al de la sesión** que además encaje con el dominio y la complejidad del cambio. Por ejemplo, en backend con sesión Opus 5.5 o Neon 4 se recomienda Astra 6.2; si la sesión ya corre en Astra 6.2, se diversifica a Opus 5.5 (con Neon 4 como alternativa inmediata). En frontend o uso general con sesión Opus 5.5 se recomienda Neon 4, y viceversa.
+1. Cuando el host exponga el modelo de la sesión actual, recomienda otra familia de modelos que encaje con el dominio y la complejidad del cambio. Por ejemplo, en backend con sesión Opus 5.6 o Neon 4 se recomienda Astra 6.3. Si la sesión ya corre en Astra, se diversifica a Opus 5.6 (con Neon 4 como alternativa inmediata). En frontend o uso general con sesión Opus 5.6 se recomienda Neon 4, y viceversa.
 2. El modelo de la sesión es el que declara el host: las instrucciones de sesión del cliente, el catálogo o el estado de T3 u Orca, o la configuración del CLI. Lo que el modelo crea de sí mismo no cuenta. Si el host no lo expone, o solo da un marcador como `auto` o `default`, decláralo de forma expresa y recomienda solo por dominio y complejidad.
 3. Antes de preguntar, comprueba qué modelos tienen ruta en este host con la sección de tu entorno, sin iniciar ninguna ejecución. Un modelo sin ruta se muestra como no disponible y no se recomienda mientras otro la tenga.
 4. Usa el helper incluido para calcular de forma determinista el orden de opciones y la recomendación:
@@ -31,12 +31,14 @@ Profundidades disponibles:
 python3 "$REVIEW_PLAN_SCRIPT" recommend \
   --domain backend --complexity standard --risk auth \
   --session-model "$SESSION_MODEL" \
-  --available "Astra 6.2" --available "Opus 5.5"
+  --available "gpt-6.3-astra" --available "claude-opus-5-6"
 ```
 
 `REVIEW_PLAN_SCRIPT` apunta a `scripts/review_plan.py` de este skill. Acepta `--domain` (`backend`, `frontend`, `fullstack`, `simple`, `general`), `--complexity` (`simple`, `standard`, `complex`), `--risk` repetible (`auth`, `authorization`, `money`, `ledger`, `migration`, `security`, `multi_repo`, `concurrency`, `schema`, `data_integrity`, `high_risk`), `--session-model`, `--requested-model`, `--requested-depth` y `--available` repetible, uno por modelo con ruta; omite `--available` si no pudiste comprobar las rutas.
 
-El helper reconoce un modelo por su familia como palabra completa (`claude-opus-5-5` es Opus, `gpt-6.2-sol` es Sol); la versión y el ID exactos los confirma el catálogo del host. De su salida usa `model_options` y `depth_options` en ese orden, `questions_needed` para saber qué preguntar, `session_model_disclosure` para declarar una sesión no detectada y `available` para marcar los modelos sin ruta. Si `selected_model_available` es `false`, dilo antes de reservar y ofrece las opciones con ruta. Si `selected_model_matches_session` es `true`, declara en el informe que el revisor comparte modelo con la sesión.
+Pasa al helper las versiones que confirmó el host. Ofrece una opción por familia y prefiere la versión más reciente de la tabla con ruta. Si solo hay una ruta anterior compatible (Astra 6.2 u Opus 5.5), la muestra con su versión real. Un nombre sin versión como `astra` designa la versión de la tabla. Conserva cualquier versión explícita que pidió el usuario. Si el helper no la reconoce, compruébala directamente en el catálogo y evita sustituirla por el nombre de familia.
+
+De la salida del helper usa `model_options` y `depth_options` en ese orden, `questions_needed` para saber qué preguntar, `session_model_disclosure` para declarar una sesión no detectada y `available` para marcar los modelos sin ruta. Si `selected_model_available` es `false`, dilo antes de reservar y ofrece las opciones con ruta. Si `selected_model_matches_session` es `true`, declara en el informe que el revisor comparte modelo con la sesión.
 
 ### Pregunta en una sola ronda
 

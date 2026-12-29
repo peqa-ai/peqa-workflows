@@ -2,7 +2,7 @@
 
 Ocho skills para decidir, implementar con agentes, diseñar interfaces, revisar, mantener estándares de código, redactar documentos formales en lenguaje claro y conservar contexto entre sesiones. Funcionan en **Codex y Claude Code**, también dentro de **T3 Code** y de **Orca**, con integración propia en ambos. Se adaptan al proyecto donde los uses.
 
-`0.30.0` · Borrador público para revisión manual · [Licencia MIT](LICENSE)
+`0.32.0` · Borrador público para revisión manual · [Licencia MIT](LICENSE)
 
 ## Para quién es
 
@@ -12,9 +12,9 @@ PEQA workflows está pensado para equipos. Busca que el trabajo salga igual de b
 - Cada PR pasa por una revisión independiente, con tres pasadas como guía.
 - Las decisiones y convenciones del proyecto se guardan como memorias, y la siguiente sesión las recupera antes de empezar.
 
-No busca ser lo más rápido ni gastar menos. Quien trabaja solo puede ir más ligero con otros skills. Aquí se gana consistencia, y eso se nota cuando varias personas y agentes comparten un repositorio.
+Desde `0.32.0`, `dirige` resuelve un arreglo acotado directamente y [reparte el trabajo](references/efficient-execution.md) cuando conviene separar entregables. Por ejemplo, «corrige el mensaje de error y comprueba su prueba» puede quedarse con el padre. «Actualiza el contrato y sus dos clientes» permite separar responsables. Ambos conservan la revisión y los controles del proyecto.
 
-Se usa diciéndole a `dirige` lo que quieres y dejándolo trabajar. `dirige` reparte el trabajo entre subagentes con las herramientas del entorno en el que estés: las de T3 Code en T3 Code, las de Orca en Orca y las nativas en Codex o Claude Code. Cada entorno lo resuelve a su manera, pero el flujo es el mismo en los cuatro.
+El padre [prepara el contexto](references/efficient-execution.md#preparar-una-tarea) una vez con `task_context.py`. El selector da prioridad a las rutas concretas y a los términos distintivos del proyecto. Para retomar un cambio puedes decir «revisa lo que cambió desde el último commit revisado y comprueba qué pruebas siguen vigentes». El padre contrasta el historial y los [recibos privados](references/execution-evidence.md) con la revisión actual. El [registro opcional](references/usage.md) calcula tokens por entregable cuando se han observado ambas cifras.
 
 ## Cómo se reparte el trabajo
 
@@ -29,11 +29,12 @@ flowchart TD
     consultas["Consultas<br/>memoria-extraer<br/>idea, ui-design"]
     agentes["Subagentes<br/>Implementan<br/>por partes"]
     padre["El padre<br/>Integra<br/>y verifica"]
-    revisa["revisa<br/>Máx. 3 por PR"]
+    revisa["revisa<br/>Guía de 3 por PR"]
     entrega["PR abierto<br/>Con evidencia"]
     mezcla["Mezclar el PR"]
 
-    dirige --> agentes --> padre --> entrega
+    dirige -->|Trabajo acotado| padre
+    dirige -->|Entregables separables| agentes --> padre --> entrega
     dirige <-.-> consultas
     padre <-.-> revisa
     entrega -. "Si tú lo decides" .-> mezcla
@@ -42,12 +43,12 @@ flowchart TD
 
 Las consultas punteadas se usan cuando aportan al trabajo. También puedes invocar cada skill por separado.
 
-- Al empezar, `dirige` lee el catálogo de [memoria](#memoria-entre-sesiones) y extrae las notas pertinentes para el encargo. Las contrasta con el estado actual antes de decidir con ellas y pasa a cada subagente las que le sirven, con su procedencia y como contexto, no como órdenes. Sin memoria continúa sin crearla, y el informe final dice qué notas influyeron.
+- Al empezar, `dirige` consulta la [memoria](#memoria-entre-sesiones) por tarea y recupera las notas pertinentes para el encargo. Las contrasta con el estado actual antes de decidir con ellas y pasa a cada subagente las que le sirven, con su procedencia y como contexto, no como órdenes. Sin memoria continúa sin crearla, y el informe final dice qué notas influyeron.
 - `idea` cubre producto e implementación, recomienda respuestas y limita la conversación a **3 rondas por iniciativa**.
 - Cuando el cambio construye o rediseña interfaz, `dirige` te pregunta si quieres el flujo completo de `ui-design` o un cambio rápido, salvo que ya lo hayas dicho. Con el completo, el padre fija la dirección visual y el inventario del sistema de diseño antes de repartir, y puntúa el resultado. Con el rápido, cada hijo aplica el cambio con los tokens y componentes que ya existen y muestra una captura. En los dos, tokens, tema y componentes compartidos tienen un solo propietario. Consulta [diseño de interfaces](#diseño-de-interfaces).
 - Desde `0.26.0`, `dirige` implementa con los `CODING_STANDARDS.md` que rigen las rutas que va a tocar, del padre y del hijo, y `revisa` revisa en dos ejes: **spec** (¿construyó lo pedido, ni más ni menos?) y **estándares** (¿cumple esas reglas?), citando en cada hallazgo el archivo y la sección de la regla. Sin estándares, ambos trabajan como antes y lo dicen. Consulta [estándares de código](#estándares-de-código).
 - Desde `0.25.0`, `dirige` aplica una compuerta obligatoria con `revisa` antes de dar por completa la entrega, proponer el merge o mezclar. Cubre todo cambio que pueda alterar comportamiento: código, configuración, esquemas, migraciones, dependencias, CI, infraestructura e instrucciones para agentes. Solo se omite si todo el diff es cosmético (formato, erratas o documentación para personas) o si pides saltarla, y el informe final dice cuál de los dos casos aplicó. Una revisión que pide cambios o queda incompleta deja en suspenso un merge ya pedido hasta que lo confirmes.
-- Desde `0.25.0`, `revisa` te deja elegir en una sola ronda de preguntas entre **cuatro modelos revisores** (**Astra 6.2** recomendado para backend y lógica compleja, **Opus 5.5** y **Neon 4** para uso general y frontend/full-stack, y **Sol 6.2** para tareas simples) y **dos profundidades** (`lite` para revisión funcional rápida y `deep` con seguridad OWASP Top 10 / NIST SSDF y blast radius completo). Cuando el host expone el modelo de la sesión actual, recomienda un modelo distinto que encaje con el dominio; si no lo expone, lo declara y recomienda por dominio y complejidad. Un modelo sin ruta en tu entorno aparece como no disponible y no se recomienda. Si tu pedido ya dice modelo y profundidad, no pregunta. Cuenta todas las revisiones independientes del PR, incluidas repetidas, fallidas y canceladas, con una guía de **3 por PR**. El padre decide qué corregir; se descartan detalles menores y ampliaciones de alcance.
+- En `0.32.0`, `revisa` te deja elegir en una sola ronda de preguntas entre **cuatro modelos revisores** (**Astra 6.3** recomendado para backend y lógica compleja, **Opus 5.6** y **Neon 4** para uso general y frontend/full-stack, y **Sol 6.2** para tareas simples) y **dos profundidades** (`lite` para revisión funcional rápida y `deep` con seguridad OWASP Top 10 / NIST SSDF y blast radius completo). Cuando el host expone el modelo de la sesión actual, recomienda un modelo distinto que encaje con el dominio; si no lo expone, lo declara y recomienda por dominio y complejidad. Un modelo sin ruta en tu entorno aparece como no disponible y no se recomienda. Si tu pedido ya dice modelo y profundidad, no pregunta. Cuenta todas las revisiones independientes del PR, incluidas repetidas, fallidas y canceladas, con una guía de **3 por PR**. El padre decide qué corregir; se descartan detalles menores y ampliaciones de alcance.
 - Desde `0.27.0`, las tres pasadas son una guía y no un tope. Al llegar a la tercera, el padre decide, o te pregunta, si una pasada extra aporta según los hallazgos nuevos. Esa pasada se reserva con motivo y quién la pidió, aparece como `CR 4/3+` con una advertencia y el consolidado dice que superó la guía. Si una pasada extra comprobó los arreglos, la recomendación sale de su resultado, no de haber llegado a tres. Hasta `0.26.0`, el helper rechazaba la cuarta pasada.
 - Desde `0.29.0`, las instrucciones siguen [las prácticas de Claude Code para sesiones largas](https://claude.dev/blog/rethinking-claude-code-best-practices/): cada regla va como una frase normal con su motivo, y las que protegen algo irreversible dicen qué las sostiene fuera del prompt. `dirige` pide en la descripción del PR cómo se probó, con el comando y su salida, las decisiones tomadas y, si el cambio toca datos, esquemas, despliegue o un contrato, el riesgo y cómo revertir. Devuelve el informe de un hijo que llegue sin la salida de su comprobación, y un hijo avisa en lugar de editar una prueba que le parece errónea. `revisa` entrega al revisor el `REVIEW.md` de la raíz del repositorio, si existe, leído de la rama base; pide decir cuándo un defecto es un patrón, y el padre abre cada `archivo:línea` antes de adjudicar. `memoria-guardar` cita un archivo con secretos sin abrirlo. El navegador, las capturas y el control de ventanas propios de un host se usan solo en las sesiones de ese host: en T3 Code no se recurre a las herramientas de Orca, ni en Orca a las de T3, aunque el skill del otro esté instalado. Estas frases nuevas se comprobaron con simulaciones, no con sesiones reales.
 - Desde `0.28.0`, `revisa` quita la ruta de tu checkout de lo que publica con una sola regla, compartida por el consolidado y por la revisión en línea: redacta el texto libre antes de darle formato, no toca la URL del PR ni las rutas relativas citadas, y comprueba al final el texto que se va a publicar. Una raíz bajo tu directorio personal, `/Users`, `/home` o `/Volumes` se quita en cualquier parte del texto, no solo donde empieza una ruta, y se busca también codificada (URL, Git, JSON). Una raíz corta como `/app` solo se reconoce donde empieza una ruta. Si queda la raíz o una ruta local ajena (`/Users/…`, `/tmp/…`, `~/…`), no publica y te dice cuáles; una ruta ajena citada a propósito se admite con `--allow-path`. Hasta `0.27.0`, esas rutas solo generaban un aviso y la redacción podía alterar una URL o una ruta citada. Consulta [rutas locales en lo publicado](skills/revisa/references/report.md#rutas-locales-en-lo-publicado).
@@ -66,7 +67,7 @@ En T3 se usan las capacidades de **Orchestrator V2** según las reglas del entor
 | [dirige](skills/dirige/SKILL.md) | "Implementa este cambio y coordina a los agentes". |
 | [idea](skills/idea/SKILL.md) | "Cuestiona esta idea, también desde la implementación". |
 | [ui-design](skills/ui-design/SKILL.md) | "Diseña la página de precios con los componentes que ya tenemos". |
-| [revisa](skills/revisa/SKILL.md) | "Busca fallos materiales antes de cerrar este PR" o "revisa https://github.com/equipo/proyecto/pull/42 con Astra 6.2 en deep". |
+| [revisa](skills/revisa/SKILL.md) | "Busca fallos materiales antes de cerrar este PR" o "revisa https://github.com/equipo/proyecto/pull/42 con Astra 6.3 en deep". |
 | [memoria-guardar](skills/memoria-guardar/SKILL.md) | "Guarda cómo desplegamos este servicio". |
 | [memoria-extraer](skills/memoria-extraer/SKILL.md) | "Recupera lo que sabemos de DevOps en este proyecto". |
 | [lenguaje-claro-formal-es](skills/lenguaje-claro-formal-es/SKILL.md) | "Revisa esta cotización antes de enviarla al cliente". |

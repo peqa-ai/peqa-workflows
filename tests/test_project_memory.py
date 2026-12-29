@@ -160,6 +160,125 @@ class ProjectMemoryTests(unittest.TestCase):
         self.assertEqual(self.run_cli("catalog", "--all", machine="laptop-a")["categories"], {"domain": 2})
         self.assertTrue(self.note_path("local-a", scope="local", machine="laptop-a").exists())
 
+    def test_select_ranks_scope_hints_and_keeps_receipts(self):
+        self.save("common", category="general")
+        self.save("device", tags="General", scope="machine")
+        self.save("irrelevant", category="bios", body="Coste de publicidad.")
+        self.save("mobile", category="ios")
+        self.save("tagged", tags="Conciliación")
+        self.save("other", category="auditoria")
+        self.save("body", body="Comprobar la conciliación.")
+        self.save("foreign", category="general", scope="machine", machine="laptop-b")
+        args = ("--path", "payments-ios/Source/Account.swift", "--query", "CONCILIACION",
+                "--category", "auditoria", "--limit", "10")
+        result = self.run_cli("select", *args)
+        self.assertEqual(result, self.run_cli("select", *args, "--query", "conciliacion conciliacion"))
+        self.assertEqual(result["topic_matches"], 4)
+        self.assertEqual(result["general_matches"], 2)
+        self.assertEqual(result["excluded"], 1)
+        self.assertEqual(result["general_omitted"], 0)
+        self.assertEqual([n["metadata"]["id"] for n in result["items"]],
+                         ["device", "common", "other", "mobile", "tagged", "body"])
+        receipts = {n["path"]: n for n in self.run_cli("extract", "--all")["items"]}
+        for item in result["items"]:
+            self.assertEqual(item, receipts[item["path"]])
+
+    def test_select_prefers_specific_paths_to_common_metadata_across_pages(self):
+        self.save("general", category="general")
+        self.save("explicit", category="review")
+        self.save("app-server", "See draft_stock_move or stock_move_old.", category="app")
+        self.save("leaf", "Use `stock_move`.")
+        self.save("suffix", "See services/stock_move.py.")
+        self.save("whole", source="app-server/services/STOCK_MOVE.py:48")
+        hints = ("--path", "app-server/services/stock_move.py", "--category", "review")
+        first = self.run_cli("select", *hints, "--limit", "3")
+        second = self.run_cli("select", *hints, "--offset", str(first["next_offset"]))
+        self.assertEqual([n["metadata"]["id"] for n in first["items"] + second["items"]],
+                         ["general", "explicit", "whole", "suffix", "leaf", "app-server"])
+        self.assertEqual(first["topic_matches"], 5)
+        self.assertFalse(second["has_more"])
+
+    def test_explicit_topic_survives_a_frequent_service_path(self):
+        self.save("release", "Distribution checklist.", category="ios", tags="pilot")
+        for n in range(6):
+            self.save(f"other-{n}", "See product-ios/src/theme", category="ios")
+        result = self.run_cli("select", "--path", "product-ios", "--query", "pilot")
+        self.assertEqual(result["items"][0]["metadata"]["id"], "release")
+        self.assertEqual(result["topic_matches"], 7)
+
+    def test_select_weights_words_by_visible_note_frequency_without_repetition(self):
+        self.save("usual", "Shipping", category="shipping")
+        self.save("also", "Shipping")
+        self.save("specific", "Arancel " * 100)
+        for identifier in ("hidden", "foreign"):
+            self.save(identifier, "Arancel", scope="machine", machine="laptop-b")
+        result = self.run_cli("select", "--query", "shipping shipping ARANCEL")
+        self.assertEqual([n["metadata"]["id"] for n in result["items"]], ["specific", "usual", "also"])
+
+    def test_select_distinguishes_absence_no_hits_and_unreadable_notes(self):
+        absent = self.run_cli("select", "--query", "exportación")
+        self.assertFalse(absent["store_exists"])
+        self.assertEqual(list(self.repo.iterdir()), [])
+        self.save()
+        no_hits = self.run_cli("select", "--query", "exportación")
+        self.assertTrue(no_hits["store_exists"])
+        self.assertEqual(no_hits["topic_matches"], 0)
+        self.assertEqual(no_hits["items"], [])
+        self.assertEqual(no_hits["excluded"], 1)
+        self.save("shared", category="general")
+        self.note_path().write_text("malformed")
+        partial = self.run_cli("select", "--query", "exportación")
+        self.assertEqual(partial["topic_matches"], 0)
+        self.assertEqual(partial["general_matches"], 1)
+        self.assertEqual(partial["errors_total"], 1)
+        self.assertFalse(partial["complete"])
+
+    def test_select_is_bounded_and_signals_general_notes_to_recover(self):
+        for identifier in ("a", "b", "c", "d", "e", "f"):
+            self.save(identifier, category="general")
+        self.save("extra", category="billing")
+        first = self.run_cli("select", "--category", "billing")
+        self.assertEqual(first["returned"], 5)
+        self.assertEqual(first["general_omitted"], 1)
+        self.assertTrue(first["has_more"])
+        last = self.run_cli("select", "--category", "billing", "--offset", str(first["next_offset"]))
+        self.assertEqual(last["general_omitted"], 0)
+        self.assertFalse(last["has_more"])
+        self.assertEqual([n["metadata"]["id"] for n in last["items"]], ["f", "extra"])
+        self.save("0-large", category="general", body="é" * 3900)
+        self.save("1-large", category="general", body="é" * 3900)
+        page = self.run_cli("select", "--query", "invoice")
+        self.assertEqual(page["returned"], 1)
+        self.assertLessEqual(len(json.dumps(page, ensure_ascii=False, indent=2).encode()) + 1, 12288)
+        blocked = self.run_cli("select", "--query", "invoice", "--max-bytes", "1024")
+        self.assertTrue(blocked["blocked_by_max_bytes"])
+        self.assertEqual(blocked["next_offset"], 0)
+        self.assertEqual(blocked["general_omitted"], 8)
+
+    def test_select_rejects_ambiguous_or_invalid_hints(self):
+        for args in ((), ("--all",), ("--query", " "), ("--query", "..."),
+                     ("--path", "/tmp"), ("--path", "a/../b"), ("--path", "."),
+                     ("--path", "a", "--category", "INVALID"), ("--path", "a", "--query", ""),
+                     ("--path", "docs", "--limit", "101"), ("--query", "term", "--offset", "-1")):
+            with self.subTest(args=args):
+                self.run_cli("select", *args, ok=False)
+        self.assertEqual(list(self.repo.iterdir()), [])
+
+    def test_select_path_is_lexical_and_does_not_open_child_store(self):
+        self.save("plan", tags="payments", category="architecture")
+        self.save("setup", category="build")
+        self.save("docs", category="docs")
+        self.save("extra", tags="desktop")
+        child = self.repo / "payments"
+        child.mkdir()
+        self.run_cli("save", "--repo", str(child), "--id", "private", "--title", "Payments",
+                     "--scope", "project", "--category", "general", "--source", "Test", "--body", "Child only")
+        selected = self.run_cli("select", "--path", "payments/new.py", "--path", "desktop",
+                                "--category", "build", "--category", "docs")
+        self.assertEqual({n["metadata"]["id"] for n in selected["items"]}, {"plan", "setup", "docs", "extra"})
+        self.assertNotIn("Child only", json.dumps(selected))
+        self.assertEqual(self.run_cli("select", "--repo", str(child), "--query", "payments")["returned"], 1)
+
     def test_read_only_missing_store_creates_nothing(self):
         for action in ("list", "catalog", "extract"):
             result = self.run_cli(action, "--all")

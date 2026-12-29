@@ -31,38 +31,48 @@ class ModelAndDepthRecommendationTests(unittest.TestCase):
     def setUp(self):
         self.plan = load_module()
 
+    def test_session_family_diversifies_even_if_its_version_is_not_selectable(self):
+        for session in ("Astra 6.1", "vendor-2-gpt-6.3-astra"):
+            rec = self.plan.recommend_review(domain="backend", session_model=session,
+                                             available_models=["astra-6.3", "opus-5.6"])
+            self.assertIsNone(rec["session_model_id"])
+            self.assertTrue(rec["diversified_from_session"])
+            self.assertEqual(rec["recommended_model_id"], "opus-5.6")
+        with self.assertRaises(self.plan.PlanError):
+            self.plan.recommend_review(requested_model="Astra 6.1")
+
     def test_backend_always_recommends_astra_unless_session_is_astra(self):
-        for session in ('Opus 5.5', 'claude-opus-5-5', 'Neon 4', 'gemini-4-neon', 'Sol 6.2', None):
+        for session in ('Opus 5.6', 'claude-opus-5-6', 'Neon 4', 'gemini-4-neon', 'Sol 6.2', None):
             with self.subTest(session=session):
                 rec = self.plan.recommend_review(domain='backend', session_model=session)
-                self.assertEqual(rec['recommended_model'], 'Astra 6.2')
-                self.assertEqual(rec['recommended_model_id'], 'astra-6.2')
+                self.assertEqual(rec['recommended_model'], 'Astra 6.3')
+                self.assertEqual(rec['recommended_model_id'], 'astra-6.3')
                 self.assertEqual(rec['recommended_depth'], 'deep')
-                self.assertEqual(rec['model_options'][0]['name'], 'Astra 6.2')
+                self.assertEqual(rec['model_options'][0]['name'], 'Astra 6.3')
                 self.assertTrue(rec['model_options'][0]['recommended'])
                 self.assertEqual(len(rec['model_options']), 4)
 
     def test_backend_diversifies_away_when_session_is_astra(self):
-        rec = self.plan.recommend_review(domain='backend', session_model='Astra 6.2')
+        rec = self.plan.recommend_review(domain='backend', session_model='Astra 6.3')
         self.assertTrue(rec['session_model_detected'])
         self.assertTrue(rec['diversified_from_session'])
-        self.assertEqual(rec['recommended_model'], 'Opus 5.5')
+        self.assertEqual(rec['recommended_model'], 'Opus 5.6')
         self.assertEqual(rec['recommended_depth'], 'deep')
         ordered = [item['name'] for item in rec['model_options']]
-        self.assertEqual(ordered, ['Opus 5.5', 'Neon 4', 'Sol 6.2', 'Astra 6.2'])
+        self.assertEqual(ordered, ['Opus 5.6', 'Neon 4', 'Sol 6.2', 'Astra 6.3'])
         self.assertTrue(rec['model_options'][-1]['matches_session_model'])
 
     def test_complex_and_high_risk_changes_recommend_astra_and_deep(self):
         for risk in ('auth', 'money', 'ledger', 'migration', 'security', 'schema', 'concurrency'):
             with self.subTest(risk=risk):
                 rec = self.plan.recommend_review(
-                    domain='general', complexity='standard', risk_flags=[risk], session_model='Opus 5.5'
+                    domain='general', complexity='standard', risk_flags=[risk], session_model='Opus 5.6'
                 )
-                self.assertEqual(rec['recommended_model'], 'Astra 6.2')
+                self.assertEqual(rec['recommended_model'], 'Astra 6.3')
                 self.assertEqual(rec['recommended_depth'], 'deep')
 
     def test_simple_changes_recommend_sol_and_lite_with_session_diversity(self):
-        rec = self.plan.recommend_review(domain='simple', complexity='simple', session_model='Opus 5.5')
+        rec = self.plan.recommend_review(domain='simple', complexity='simple', session_model='Opus 5.6')
         self.assertEqual(rec['recommended_model'], 'Sol 6.2')
         self.assertEqual(rec['recommended_depth'], 'lite')
         self.assertEqual(rec['depth_options'][0]['depth'], 'lite')
@@ -70,21 +80,21 @@ class ModelAndDepthRecommendationTests(unittest.TestCase):
         diversified = self.plan.recommend_review(domain='simple', complexity='simple', session_model='Sol 6.2')
         self.assertTrue(diversified['diversified_from_session'])
         self.assertNotEqual(diversified['recommended_model'], 'Sol 6.2')
-        self.assertIn(diversified['recommended_model'], ('Neon 4', 'Opus 5.5'))
+        self.assertIn(diversified['recommended_model'], ('Neon 4', 'Opus 5.6'))
         self.assertEqual(diversified['recommended_depth'], 'lite')
 
     def test_frontend_and_general_diversify_between_opus_and_neon(self):
-        from_opus = self.plan.recommend_review(domain='frontend', session_model='claude-opus-5-5')
+        from_opus = self.plan.recommend_review(domain='frontend', session_model='claude-opus-5-6')
         self.assertEqual(from_opus['recommended_model'], 'Neon 4')
         self.assertTrue(from_opus['diversified_from_session'])
         self.assertEqual(from_opus['recommended_depth'], 'lite')
 
         from_neon = self.plan.recommend_review(domain='frontend', session_model='Gemini 4 Neon')
-        self.assertEqual(from_neon['recommended_model'], 'Opus 5.5')
+        self.assertEqual(from_neon['recommended_model'], 'Opus 5.6')
         self.assertFalse(from_neon['diversified_from_session'])
         self.assertEqual(from_neon['model_options'][-1]['name'], 'Neon 4')
 
-        fullstack = self.plan.recommend_review(domain='fullstack', session_model='Opus 5.5')
+        fullstack = self.plan.recommend_review(domain='fullstack', session_model='Opus 5.6')
         self.assertEqual(fullstack['recommended_model'], 'Neon 4')
         self.assertEqual(fullstack['recommended_depth'], 'deep')
 
@@ -95,18 +105,18 @@ class ModelAndDepthRecommendationTests(unittest.TestCase):
                 self.assertFalse(rec['session_model_detected'])
                 self.assertIsNone(rec['session_model_id'])
                 self.assertTrue(rec['session_model_disclosure'])
-                self.assertEqual(rec['recommended_model'], 'Opus 5.5')
+                self.assertEqual(rec['recommended_model'], 'Opus 5.6')
 
     def test_explicit_user_overrides_suppress_only_answered_questions(self):
         both = self.plan.recommend_review(
-            domain='backend', session_model='Opus 5.5', requested_model='Neon 4', requested_depth='lite'
+            domain='backend', session_model='Opus 5.6', requested_model='Neon 4', requested_depth='lite'
         )
         self.assertEqual(both['selected_model'], 'Neon 4')
         self.assertEqual(both['selected_depth'], 'lite')
         self.assertFalse(both['needs_user_question'])
         self.assertEqual(both['questions_needed'], [])
 
-        model_only = self.plan.recommend_review(domain='backend', requested_model='Astra 6.2')
+        model_only = self.plan.recommend_review(domain='backend', requested_model='Astra 6.3')
         self.assertTrue(model_only['needs_user_question'])
         self.assertEqual(model_only['questions_needed'], ['depth'])
 
@@ -130,7 +140,7 @@ class ModelAndDepthRecommendationTests(unittest.TestCase):
     def test_model_family_matches_whole_words_only(self):
         cases = {
             'gpt-6.2-sol': 'sol-6.2', 'Sol 6.2': 'sol-6.2', 'sol6.2': 'sol-6.2',
-            'claude-opus-5-5[1m]': 'opus-5.5', 'ASTRA_6.2': 'astra-6.2', 'gemini-4-neon': 'neon-4',
+            'claude-opus-5-6[1m]': 'opus-5.6', 'ASTRA_6.3': 'astra-6.3', 'gemini-4-neon': 'neon-4',
             # A family name inside another word is not that family.
             'console-resolver-1': None, 'astral-2': None, 'neonatal': None, 'magnum-opusculum': None,
             # Outside the catalog, ambiguous or a placeholder.
@@ -146,7 +156,7 @@ class ModelAndDepthRecommendationTests(unittest.TestCase):
                 rec = self.plan.recommend_review(domain='backend', session_model=raw)
                 self.assertFalse(rec['session_model_detected'])
                 self.assertTrue(rec['session_model_disclosure'])
-                self.assertEqual(rec['recommended_model'], 'Astra 6.2')
+                self.assertEqual(rec['recommended_model'], 'Astra 6.3')
 
     def test_session_model_outside_catalog_is_detected_without_reordering(self):
         rec = self.plan.recommend_review(domain='backend', session_model='claude-fable-5-2')
@@ -155,54 +165,91 @@ class ModelAndDepthRecommendationTests(unittest.TestCase):
         self.assertIsNone(rec['session_model_disclosure'])
         self.assertFalse(rec['diversified_from_session'])
         self.assertEqual([item['name'] for item in rec['model_options']],
-                         ['Astra 6.2', 'Opus 5.5', 'Neon 4', 'Sol 6.2'])
+                         ['Astra 6.3', 'Opus 5.6', 'Neon 4', 'Sol 6.2'])
         self.assertFalse(any(item['matches_session_model'] for item in rec['model_options']))
 
     def test_backend_with_astra_session_orders_opus_then_neon(self):
-        for session in ('Astra 6.2', 'astra-6.2', 'gpt-6.2-astra'):
+        for session in ('Astra 6.3', 'astra-6.3', 'gpt-6.3-astra'):
             with self.subTest(session=session):
                 rec = self.plan.recommend_review(domain='backend', complexity='complex',
                                                  risk_flags=['auth'], session_model=session)
-                self.assertEqual([item['id'] for item in rec['model_options'][:2]], ['opus-5.5', 'neon-4'])
-                self.assertEqual(rec['model_options'][-1]['id'], 'astra-6.2')
+                self.assertEqual([item['id'] for item in rec['model_options'][:2]], ['opus-5.6', 'neon-4'])
+                self.assertEqual(rec['model_options'][-1]['id'], 'astra-6.3')
                 self.assertEqual(rec['recommended_depth'], 'deep')
 
+    def test_explicit_versions_keep_their_identity_and_route(self):
+        for prior, label, current in (
+            ('gpt-6.2-astra', 'Astra 6.2', 'gpt-6.3-astra'),
+            ('claude-opus-5-5[1m]', 'Opus 5.5', 'claude-opus-5-6'),
+        ):
+            with self.subTest(prior=prior):
+                rec = self.plan.recommend_review(requested_model=prior, session_model=current,
+                                                 available_models=[current])
+                self.assertEqual(rec['selected_model'], label)
+                self.assertFalse(rec['selected_model_available'])
+                self.assertFalse(rec['selected_model_matches_session'])
+                self.assertEqual(rec['questions_needed'], ['depth'])
+                legacy = self.plan.recommend_review(requested_model=current, available_models=[prior])
+                self.assertFalse(legacy['selected_model_available'])
+                self.assertEqual(legacy['recommended_model'], label)
+                self.assertTrue(legacy['recommended_model_available'])
+                both = self.plan.recommend_review(requested_model=label, available_models=[prior, current])
+                self.assertTrue(both['selected_model_available'])
+                self.assertEqual(both['recommended_model_id'], self.plan.normalize_model_id(current))
+                self.assertEqual(len(both['model_options']), 4)
+
+    def test_previous_session_version_diversifies_by_family(self):
+        rec = self.plan.recommend_review(domain='backend', session_model='gpt-6.2-astra',
+                                         available_models=['gpt-6.3-astra', 'claude-opus-5-6'])
+        self.assertTrue(rec['diversified_from_session'])
+        self.assertEqual(rec['session_model_id'], 'astra-6.2')
+        self.assertEqual(rec['recommended_model'], 'Opus 5.6')
+        self.assertFalse(any(item['matches_session_model'] for item in rec['model_options']))
+
+    def test_unrecognized_version_is_not_replaced_by_default(self):
+        for model in ('Astra 6.9', 'claude-opus-5-7', 'gemini-5-neon', 'gpt-6.3-sol'):
+            with self.subTest(model=model):
+                with self.assertRaisesRegex(self.plan.PlanError, 'INVALID_REQUESTED_MODEL'):
+                    self.plan.recommend_review(requested_model=model)
+                with self.assertRaisesRegex(self.plan.PlanError, 'INVALID_AVAILABLE_MODEL'):
+                    self.plan.recommend_review(available_models=[model])
+
     def test_requested_session_model_is_kept_and_flagged(self):
-        rec = self.plan.recommend_review(domain='backend', session_model='Astra 6.2', requested_model='astra')
-        self.assertEqual(rec['selected_model'], 'Astra 6.2')
+        rec = self.plan.recommend_review(domain='backend', session_model='Astra 6.3', requested_model='astra')
+        self.assertEqual(rec['selected_model'], 'Astra 6.3')
         self.assertTrue(rec['selected_model_matches_session'])
-        self.assertEqual(rec['recommended_model'], 'Opus 5.5')
-        other = self.plan.recommend_review(domain='backend', session_model='Opus 5.5')
+        self.assertEqual(rec['recommended_model'], 'Opus 5.6')
+        other = self.plan.recommend_review(domain='backend', session_model='Opus 5.6')
         self.assertFalse(other['selected_model_matches_session'])
 
     def test_models_without_a_route_are_never_recommended_over_available_ones(self):
-        unchecked = self.plan.recommend_review(domain='backend', session_model='Opus 5.5')
+        unchecked = self.plan.recommend_review(domain='backend', session_model='Opus 5.6')
         self.assertFalse(unchecked['availability_checked'])
         self.assertIsNone(unchecked['recommended_model_available'])
         self.assertTrue(all(item['available'] is None for item in unchecked['model_options']))
 
-        rec = self.plan.recommend_review(domain='backend', session_model='Opus 5.5',
-                                         available_models=['claude-opus-5-5', 'gpt-6.2-sol'])
+        rec = self.plan.recommend_review(domain='backend', session_model='Opus 5.6',
+                                         available_models=['claude-opus-5-6', 'gpt-6.2-sol'])
         self.assertTrue(rec['availability_checked'])
         self.assertEqual(rec['recommended_model'], 'Sol 6.2')
         self.assertTrue(rec['recommended_model_available'])
         self.assertEqual([(item['id'], item['available']) for item in rec['model_options']],
-                         [('sol-6.2', True), ('opus-5.5', True), ('astra-6.2', False), ('neon-4', False)])
+                         [('sol-6.2', True), ('opus-5.6', True), ('astra-6.3', False), ('neon-4', False)])
         self.assertEqual([item['recommended'] for item in rec['model_options']], [True, False, False, False])
 
-        only_session = self.plan.recommend_review(domain='backend', session_model='Opus 5.5',
-                                                  available_models=['Opus 5.5'])
-        self.assertEqual(only_session['recommended_model'], 'Opus 5.5')
+        only_session = self.plan.recommend_review(domain='backend', session_model='Opus 5.6',
+                                                  available_models=['Opus 5.6'])
+        self.assertEqual(only_session['recommended_model'], 'Opus 5.6')
         self.assertTrue(only_session['model_options'][0]['matches_session_model'])
 
-        asked = self.plan.recommend_review(domain='backend', requested_model='Astra 6.2',
+        asked = self.plan.recommend_review(domain='backend', requested_model='Astra 6.3',
                                            available_models=['Neon 4'])
-        self.assertEqual(asked['selected_model'], 'Astra 6.2')
+        self.assertEqual(asked['selected_model'], 'Astra 6.3')
         self.assertFalse(asked['selected_model_available'])
 
         none_reachable = self.plan.recommend_review(domain='backend', available_models=[])
         self.assertTrue(none_reachable['availability_checked'])
-        self.assertEqual(none_reachable['recommended_model'], 'Astra 6.2')
+        self.assertEqual(none_reachable['recommended_model'], 'Astra 6.3')
         self.assertFalse(none_reachable['recommended_model_available'])
 
         with self.assertRaises(self.plan.PlanError):
@@ -774,18 +821,18 @@ class PublishRulesAndInlinePayloadTests(unittest.TestCase):
                     self.assertNotIn('Traceback', proc.stderr)
 
         available = subprocess.run(
-            [sys.executable, str(SCRIPT), 'recommend', '--domain', 'backend', '--session-model', 'Opus 5.5',
-             '--available', 'Opus 5.5', '--available', 'Neon 4'],
+            [sys.executable, str(SCRIPT), 'recommend', '--domain', 'backend', '--session-model', 'Opus 5.6',
+             '--available', 'Opus 5.6', '--available', 'Neon 4'],
             capture_output=True, text=True, check=True, timeout=15)
         self.assertEqual(json.loads(available.stdout)['recommended_model'], 'Neon 4')
 
     def test_cli_subcommands(self):
         proc = subprocess.run(
-            [sys.executable, str(SCRIPT), 'recommend', '--domain', 'backend', '--session-model', 'Opus 5.5'],
+            [sys.executable, str(SCRIPT), 'recommend', '--domain', 'backend', '--session-model', 'Opus 5.6'],
             capture_output=True, text=True, check=True, timeout=15,
         )
         rec = json.loads(proc.stdout)
-        self.assertEqual(rec['recommended_model'], 'Astra 6.2')
+        self.assertEqual(rec['recommended_model'], 'Astra 6.3')
         self.assertEqual(rec['recommended_depth'], 'deep')
 
         pub_proc = subprocess.run(
