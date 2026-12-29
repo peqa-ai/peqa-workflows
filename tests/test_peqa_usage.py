@@ -200,13 +200,14 @@ class UsageTests(unittest.TestCase):
 
     def test_all_supported_skills_and_runtimes_are_accepted(self):
         self.ok("enable")
-        for skill in ("dirige", "idea", "revisa",
-                      "memoria-guardar", "memoria-extraer", "ui-design",
-                      "lenguaje-claro-formal-es", "estandares", "audita-entorno"):
-            for runtime in ("t3-codex", "t3-claude", "orca-codex", "orca-claude",
-                            "codex", "claude"):
-                self.assertEqual(self.record(skill=skill, runtime=runtime)[0], 0)
-        self.assertEqual(self.ok("status")["event_count"], 48)
+        skills = sorted(path.parent.name for path in SCRIPT.parents[1].glob("skills/*/SKILL.md"))
+        self.assertTrue(skills)
+        runtimes = ("t3-codex", "t3-claude", "orca-codex", "orca-claude", "codex", "claude")
+        for skill in skills:
+            for runtime in runtimes:
+                with self.subTest(skill=skill, runtime=runtime):
+                    self.assertEqual(self.record(skill=skill, runtime=runtime)[0], 0)
+        self.assertEqual(self.ok("status")["event_count"], len(skills) * len(runtimes))
 
     def test_invalid_input_cannot_persist_or_echo_private_values(self):
         for options in ({"invocation": "secret-account-session"},
