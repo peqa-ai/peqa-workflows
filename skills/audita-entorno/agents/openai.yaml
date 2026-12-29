@@ -1,0 +1,4 @@
+interface:
+  display_name: "PEQA audita entorno"
+  short_description: "Detecta contexto innecesario y propone una limpieza segura"
+  default_prompt: "Usa $audita-entorno para revisar mi entorno de agentes en este proyecto. Identifica qué consume contexto y propón cambios reversibles sin modificar nada."

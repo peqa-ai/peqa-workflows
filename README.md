@@ -1,8 +1,8 @@
 # PEQA workflows
 
-Ocho skills para decidir, implementar con agentes, diseñar interfaces, revisar, mantener estándares de código, redactar documentos formales en lenguaje claro y conservar contexto entre sesiones. Funcionan en **Codex y Claude Code**, también dentro de **T3 Code** y de **Orca**, con integración propia en ambos. Se adaptan al proyecto donde los uses.
+Nueve skills para auditar el entorno de agentes, decidir, implementar con agentes, diseñar interfaces, revisar, mantener estándares de código, redactar documentos formales en lenguaje claro y conservar contexto entre sesiones. Funcionan en **Codex y Claude Code**, también dentro de **T3 Code** y de **Orca**, con integración propia en ambos. Se adaptan al proyecto donde los uses.
 
-`0.32.0` · Borrador público para revisión manual · [Licencia MIT](LICENSE)
+`0.33.0` · Borrador público para revisión manual · [Licencia MIT](LICENSE)
 
 ## Para quién es
 
@@ -64,6 +64,7 @@ En T3 se usan las capacidades de **Orchestrator V2** según las reglas del entor
 
 | Skill | Ejemplo |
 | --- | --- |
+| [audita-entorno](skills/audita-entorno/SKILL.md) | "¿Por qué se consume mi cuota tan rápido? Revisa skills, MCP y reanudaciones sin modificar nada". |
 | [dirige](skills/dirige/SKILL.md) | "Implementa este cambio y coordina a los agentes". |
 | [idea](skills/idea/SKILL.md) | "Cuestiona esta idea, también desde la implementación". |
 | [ui-design](skills/ui-design/SKILL.md) | "Diseña la página de precios con los componentes que ya tenemos". |
@@ -72,6 +73,25 @@ En T3 se usan las capacidades de **Orchestrator V2** según las reglas del entor
 | [memoria-extraer](skills/memoria-extraer/SKILL.md) | "Recupera lo que sabemos de DevOps en este proyecto". |
 | [lenguaje-claro-formal-es](skills/lenguaje-claro-formal-es/SKILL.md) | "Revisa esta cotización antes de enviarla al cliente". |
 | [estandares](skills/estandares/SKILL.md) | "Crea los estándares de código de este repo y de sus submódulos" o "convierte los comentarios de este PR en reglas". |
+
+## Auditar el entorno de agentes
+
+Desde `0.33.0`, [audita-entorno](skills/audita-entorno/SKILL.md) ayuda a limpiar la configuración de Codex y Claude Code, también en T3 Code y Orca. Empieza por un proyecto y devuelve acciones ordenadas por evidencia y riesgo. Puedes pedir «Compara esta semana con la anterior y dime si delegar nos ahorró trabajo» o «Identifica instrucciones duplicadas y dime qué perdería si desactivo un MCP».
+
+```mermaid
+flowchart LR
+  A[Alcance autorizado] --> B[Inventario local]
+  B --> C{¿Hay mediciones comparables?}
+  C -->|Sí| D[Contrastar uso y calidad]
+  C -->|No| E[Indicar qué falta medir]
+  D --> F[Priorizar cambios reversibles]
+  E --> F
+  F --> G{¿Cambio autorizado?}
+  G -->|Sí| H[Aplicar y verificar]
+  G -->|No| I[Entregar el plan]
+```
+
+El [helper local](skills/audita-entorno/references/medicion.md) funciona sin llamadas a modelos. El inventario básico no abre historiales ni configuraciones MCP. El tamaño de un archivo no basta para afirmar cuánto cuesta una sesión. Puedes consultar la [guía de limpieza](skills/audita-entorno/references/limpieza.md) antes de aplicar cambios.
 
 ## Diseño de interfaces
 

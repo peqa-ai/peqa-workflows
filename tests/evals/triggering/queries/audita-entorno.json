@@ -1,0 +1,145 @@
+{
+  "skill": "audita-entorno",
+  "queries": [
+    {
+      "id": "entorno-inicio",
+      "lang": "es",
+      "should_trigger": true,
+      "query": "Cada vez que abro una sesión en este monorepo ya parece medio llena. Averigua qué instrucciones y herramientas podrían estar entrando al inicio y qué puedo reducir sin perder nuestras reglas."
+    },
+    {
+      "id": "entorno-cuota",
+      "lang": "es",
+      "should_trigger": true,
+      "query": "Mi cuota de Claude se acaba cada vez antes aunque termino la misma cantidad de tareas. Quiero revisar el consumo de los agentes que delego y qué repiten al reanudar."
+    },
+    {
+      "id": "entorno-mcp",
+      "lang": "es",
+      "should_trigger": true,
+      "query": "Tengo doce servidores MCP entre el perfil de trabajo y el personal. Separa los que solo están declarados de los que uso de verdad y propón una limpieza reversible."
+    },
+    {
+      "id": "entorno-skills",
+      "lang": "es",
+      "should_trigger": true,
+      "query": "Instalé el mismo paquete de skills con dos gestores. Comprueba si se carga dos veces en Codex y Claude Code y qué copias puedo conservar para no romper otros proyectos."
+    },
+    {
+      "id": "entorno-maquinas",
+      "lang": "es",
+      "should_trigger": true,
+      "query": "En el portátil uso Orca y en el escritorio T3 Code. Analiza por qué en uno mando mucho más contexto al reanudar tareas. No copies los historiales de un equipo al otro."
+    },
+    {
+      "id": "entorno-antes-despues",
+      "lang": "es",
+      "should_trigger": true,
+      "query": "Hace una semana moví varias reglas de pruebas a referencias. Compara el gasto por entregable antes y después y dime si aumentaron los reintentos o las correcciones."
+    },
+    {
+      "id": "entorno-proxy",
+      "lang": "es",
+      "should_trigger": true,
+      "query": "La interfaz y el proxy parecen contar las mismas peticiones. Reconcilia las cifras de mis asistentes de programación sin exponer cuentas y sugiere cómo reducir las repeticiones."
+    },
+    {
+      "id": "entorno-limpiar",
+      "lang": "es",
+      "should_trigger": true,
+      "query": "Quiero una limpieza de mi configuración de agentes de programación. Solo tienes permiso para este directorio. Dime qué dejarías intacto y cómo probarías cada cambio."
+    },
+    {
+      "id": "entorno-cache",
+      "lang": "en",
+      "should_trigger": true,
+      "query": "Our AI coding tools show huge cache reads. Check whether this is actually using our weekly allowance or whether resumed threads and duplicate worker prompts are the problem."
+    },
+    {
+      "id": "entorno-scope",
+      "lang": "en",
+      "should_trigger": true,
+      "query": "Audit our AI coding setup for repeated project instructions, plugins and unused tool definitions. Start with local metadata only and give me a rollback plan."
+    },
+    {
+      "id": "entorno-docker",
+      "lang": "es",
+      "should_trigger": false,
+      "query": "Me queda poco espacio para compilar el proyecto. Identifica las imágenes de Docker sin uso y dime cómo recuperar espacio sin eliminar volúmenes de datos.",
+      "why": "Limpieza general de disco.",
+      "expected": null
+    },
+    {
+      "id": "entorno-codigo",
+      "lang": "es",
+      "should_trigger": false,
+      "query": "Busca riesgos de regresión en el cambio del parser de registros de consumo de Claude. Revisa el diff de esta rama, los casos de error y las pruebas que nos faltan.",
+      "why": "Revisión del código modificado.",
+      "expected": "revisa"
+    },
+    {
+      "id": "entorno-recordar",
+      "lang": "es",
+      "should_trigger": false,
+      "query": "Recupera lo que acordamos para la rotación de las credenciales del servidor MCP de soporte. Quiero las decisiones que guardamos, sin revisar la instalación actual.",
+      "why": "Recuperar decisiones del proyecto.",
+      "expected": "memoria-extraer"
+    },
+    {
+      "id": "entorno-factura",
+      "lang": "es",
+      "should_trigger": false,
+      "query": "En la última factura del proveedor aparece un cargo duplicado. Redacta una reclamación formal al departamento de cobros con los datos adjuntos, sin investigar mis sesiones.",
+      "why": "Redacción formal.",
+      "expected": "lenguaje-claro-formal-es"
+    },
+    {
+      "id": "entorno-diseno",
+      "lang": "es",
+      "should_trigger": false,
+      "query": "Diseña la interfaz para que nuestros clientes vean el consumo de tokens de sus agentes y filtren por fecha. Necesitamos los estados vacío y de error en móvil y escritorio.",
+      "why": "Diseño de una pantalla.",
+      "expected": "ui-design"
+    },
+    {
+      "id": "entorno-estandares",
+      "lang": "es",
+      "should_trigger": false,
+      "query": "Las revisiones de nuestro servicio de facturación repiten las mismas observaciones sobre precisión decimal. Convierte esos comentarios humanos en estándares para el repositorio.",
+      "why": "Mantener estándares de código.",
+      "expected": "estandares"
+    },
+    {
+      "id": "entorno-programar",
+      "lang": "es",
+      "should_trigger": false,
+      "query": "Implementa el endpoint que muestra los límites semanales de nuestra aplicación y conecta el panel. Coordina backend y frontend y añade pruebas de integración.",
+      "why": "Trabajo de implementación.",
+      "expected": "dirige"
+    },
+    {
+      "id": "entorno-idea",
+      "lang": "es",
+      "should_trigger": false,
+      "query": "Quiero construir un producto para vender reportes de cuota de IA a equipos. Cuestiona la propuesta, los riesgos de privacidad y el problema del cliente antes de crear nada.",
+      "why": "Evaluar una idea de producto.",
+      "expected": "idea"
+    },
+    {
+      "id": "entorno-billing",
+      "lang": "en",
+      "should_trigger": false,
+      "query": "Please check whether the credit card on our subscription has expired and explain how to update our payment details. No need to look at local coding tools.",
+      "why": "Facturación de una cuenta.",
+      "expected": null
+    },
+    {
+      "id": "entorno-server",
+      "lang": "en",
+      "should_trigger": false,
+      "query": "Write a small Python MCP server that exposes our sample catalog over standard input and output. Include a test for the tools list and invalid product ids.",
+      "why": "Implementación de un servidor.",
+      "expected": "dirige"
+    }
+  ]
+}

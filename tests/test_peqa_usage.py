@@ -202,7 +202,7 @@ class UsageTests(unittest.TestCase):
         self.ok("enable")
         for skill in ("dirige", "idea", "revisa",
                       "memoria-guardar", "memoria-extraer", "ui-design",
-                      "lenguaje-claro-formal-es", "estandares"):
+                      "lenguaje-claro-formal-es", "estandares", "audita-entorno"):
             for runtime in ("t3-codex", "t3-claude", "orca-codex", "orca-claude",
                             "codex", "claude"):
                 self.assertEqual(self.record(skill=skill, runtime=runtime)[0], 0)

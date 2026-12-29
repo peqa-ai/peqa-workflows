@@ -1,7 +1,7 @@
 {
   "name": "peqa-workflows",
-  "version": "0.32.0",
-  "description": "Dirige, revisa, idea, diseña, redacta, fija estándares y recuerda: ocho skills reutilizables en cualquier proyecto.",
+  "version": "0.33.0",
+  "description": "Nueve skills para auditar entornos de agentes, dirigir, revisar, diseñar, redactar, mantener estándares y conservar contexto.",
   "license": "MIT",
   "author": {
     "name": "PEQA"
