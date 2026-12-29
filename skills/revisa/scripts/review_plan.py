@@ -112,6 +112,12 @@ class UnredactedPathsError(PlanError):
         self.hits = hits
 
 
+def _model_family(text: str) -> str | None:
+    """Diversity depends on the family, even for sessions outside the review catalog."""
+    matches = set(re.findall(r'[a-z]+', text.lower())).intersection(MODEL_FAMILIES)
+    return matches.pop() if len(matches) == 1 else None
+
+
 def normalize_model_id(raw: str | None) -> str | None:
     """Map a host-exposed or user-typed model string to a canonical reviewer catalog ID.
 
@@ -124,11 +130,9 @@ def normalize_model_id(raw: str | None) -> str | None:
     text = raw.strip().lower()
     if not text or text in UNDETECTED_MODELS:
         return None
-    words = set(re.findall(r'[a-z]+', text))
-    matches = words.intersection(MODEL_FAMILIES)
-    if len(matches) != 1:
+    family = _model_family(text)
+    if family is None:
         return None
-    family = matches.pop()
     versions = MODEL_FAMILIES[family]['versions']
     # Host IDs place the version before or after the family, sometimes with
     # hyphens instead of dots. Claude's [1m] is a context size.
@@ -232,7 +236,7 @@ def recommend_review(
         priority = ['opus', 'neon', 'astra', 'sol']
         model_reason = 'frontend_fullstack_or_general'
 
-    session_family = session_id.split('-')[0] if session_id else None
+    session_family = _model_family(session_raw) if session_detected else None
     available = _available_ids(available_models)
     ordered_ids = []
     for family in sorted(priority, key=lambda family: family == session_family):

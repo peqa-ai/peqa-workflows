@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -42,6 +43,40 @@ class ExecutionEvidenceTests(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         self.assertLess(len(result.stdout), 4096)
         return json.loads(result.stdout)
+
+    def test_abandoned_process_group_invalidates_a_successful_launcher(self):
+        worker = "import time; time.sleep(3)"
+        cmd = [sys.executable, "-c", "import subprocess,sys; subprocess.Popen([sys.executable, '-c', sys.argv[1]])", worker]
+        record = self.invoke(cmd=cmd)
+        self.assertEqual(record["status"], "incomplete")
+        self.assertFalse(record["reusable"])
+        self.invoke(record["receipt"], cmd=cmd, expected=1)
+
+    def test_host_cancellation_stops_the_isolated_group(self):
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            ready = self.repo / f"ready-{sig}"
+            cmd = [sys.executable, "-c",
+                   "import os,pathlib,sys,time; pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(15)",
+                   str(ready)]
+            with subprocess.Popen([sys.executable, str(SCRIPT), "run", "--repo", str(self.repo),
+                                   "--environment", "test", "--", *cmd], stdout=subprocess.PIPE) as proc:
+                for _ in range(500):
+                    if ready.exists() and ready.stat().st_size:
+                        break
+                    time.sleep(0.02)
+                pid = int(ready.read_text())
+                try:
+                    proc.send_signal(sig)
+                    out, _ = proc.communicate(timeout=5)
+                    self.assertEqual(proc.returncode, 128 + sig)
+                    self.assertEqual(json.loads(out)["status"], "interrupted")
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(pid, 0)
+                finally:
+                    try:
+                        os.killpg(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
 
     def test_private_summary_and_concurrent_runs(self):
         cmd = [sys.executable, "-c", "print('sensitive'*100000); print('Ran 14 tests in 0.234s')"]

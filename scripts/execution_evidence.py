@@ -166,19 +166,45 @@ def private_file(folder, name, create=False):
         raise
 
 
-def execute(args, log):
-    process = subprocess.Popen(args.command, cwd=args.cwd, stdin=subprocess.DEVNULL,
-                               stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+def stop_group(pid):
     try:
-        code = process.wait(timeout=args.timeout)
-    except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def execute(args, log):
+    process = None
+    cancelled = None
+
+    def cancel(signum, frame):
+        nonlocal cancelled
+        cancelled = cancelled or signum
+        if process is not None:
+            stop_group(process.pid)
+
+    with ExitStack() as handlers:
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            handlers.callback(signal.signal, sig, signal.signal(sig, cancel))
+        process = subprocess.Popen(args.command, cwd=args.cwd, stdin=subprocess.DEVNULL,
+                                   stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        if cancelled:  # Signal received while Popen was still starting.
+            stop_group(process.pid)
         try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.wait()
-        return (124, "timeout") if isinstance(error, subprocess.TimeoutExpired) else (130, "interrupted")
-    return (128 - code, "signal") if code < 0 else (code, "exited")
+            code = process.wait(timeout=args.timeout)
+        except subprocess.TimeoutExpired:
+            stop_group(process.pid)
+            process.wait()
+            return 124, "timeout"
+        # A launcher can exit before its workers have finished writing the log.
+        remaining = stop_group(process.pid)
+        if cancelled:
+            return 128 + cancelled, "interrupted"
+        result = 128 - code if code < 0 else code
+        if remaining:
+            return result, "incomplete"
+        return result, "signal" if code < 0 else "exited"
 
 
 def summary(log):
@@ -237,7 +263,7 @@ def main(argv):
         print(json.dumps({"receipt": str(directory / name), "log": str(log_path),
                           "head": before["head"], "stable": stable, "exit_code": code,
                           "status": status, "seconds": elapsed, **observed,
-                          "reusable": stable and code == 0 and observed["tests_run"] != 0}))
+                          "reusable": status == "exited" and stable and code == 0 and observed["tests_run"] != 0}))
         return code
 
 

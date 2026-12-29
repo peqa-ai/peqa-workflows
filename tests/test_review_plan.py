@@ -31,6 +31,16 @@ class ModelAndDepthRecommendationTests(unittest.TestCase):
     def setUp(self):
         self.plan = load_module()
 
+    def test_session_family_diversifies_even_if_its_version_is_not_selectable(self):
+        for session in ("Astra 6.1", "vendor-2-gpt-6.3-astra"):
+            rec = self.plan.recommend_review(domain="backend", session_model=session,
+                                             available_models=["astra-6.3", "opus-5.6"])
+            self.assertIsNone(rec["session_model_id"])
+            self.assertTrue(rec["diversified_from_session"])
+            self.assertEqual(rec["recommended_model_id"], "opus-5.6")
+        with self.assertRaises(self.plan.PlanError):
+            self.plan.recommend_review(requested_model="Astra 6.1")
+
     def test_backend_always_recommends_astra_unless_session_is_astra(self):
         for session in ('Opus 5.6', 'claude-opus-5-6', 'Neon 4', 'gemini-4-neon', 'Sol 6.2', None):
             with self.subTest(session=session):
