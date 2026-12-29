@@ -1,5 +1,6 @@
 """Integration tests with isolated Git projects and real local commands."""
 import concurrent.futures
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -58,6 +59,18 @@ class ExecutionEvidenceTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(receipt.stat().st_mode), 0o600)
             self.assertEqual(stat.S_IMODE(log.parent.stat().st_mode), 0o700)
             self.assertTrue(self.invoke(receipt, cmd=cmd)["reusable"])
+
+    def test_invalid_receipt_does_not_echo_fields_or_accept_false_as_success(self):
+        receipt = Path(self.invoke()["receipt"])
+        record = json.loads(receipt.read_bytes())
+        for code in ("sensitive", False, 0.0, -1, 256):
+            raw = json.dumps(dict(record, exit_code=code)).encode()
+            replacement = receipt.with_name(hashlib.sha256(raw).hexdigest() + ".json")
+            replacement.write_bytes(raw)
+            replacement.chmod(0o600)
+            response = self.invoke(replacement, expected=2)
+            self.assertFalse(response["reusable"])
+            self.assertNotIn("sensitive", json.dumps(response))
 
     def test_exact_argv_environment_cwd_and_head(self):
         sub = self.repo / "sub"

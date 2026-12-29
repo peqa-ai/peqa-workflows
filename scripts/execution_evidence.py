@@ -206,10 +206,13 @@ def main(argv):
                 raw = receipt.read(4097)
             if hashlib.sha256(raw).hexdigest() != args.receipt.stem:
                 raise ValueError
-            record = json.loads(raw)
+            record = json.loads(raw, object_pairs_hook=storage.unique_keys)
+            if (type(record["exit_code"]) is not int or not 0 <= record["exit_code"] <= 255
+                    or type(record["version"]) is not int or record["version"] != 1):
+                raise ValueError
             with private_file(folder, log_path.name) as log:
                 observed = summary(log)
-            valid = (record["version"] == 1 and record["exit_code"] == 0 and observed["tests_run"] != 0
+            valid = (record["status"] == "exited" and record["exit_code"] == 0 and observed["tests_run"] != 0
                      and record["stable"] is True and record["inputs"] == before
                      and record["summary"] == observed)
             print(json.dumps({"reusable": valid, "exit_code": record["exit_code"], **observed}))
@@ -241,6 +244,6 @@ def main(argv):
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
-    except ERRORS + (KeyError, TypeError):
+    except ERRORS + (KeyError, TypeError, RecursionError):
         print(json.dumps({"error": "INVALID_OR_UNAVAILABLE", "reusable": False}))
         sys.exit(2)
