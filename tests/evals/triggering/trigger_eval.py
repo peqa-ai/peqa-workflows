@@ -6,8 +6,8 @@ subcommand works offline. Results go to a folder outside any repository.
 
     trigger_eval.py validate
     trigger_eval.py split
-    trigger_eval.py run --model claude-opus-5-5 --split train --dry-run
-    trigger_eval.py run --model claude-opus-5-5 --split train --confirm-sessions 144
+    trigger_eval.py run --model claude-opus-5-5 --skill audita-entorno --split train --dry-run
+    trigger_eval.py run --model claude-opus-5-5 --skill audita-entorno --split train --confirm-sessions 36
     trigger_eval.py score
     trigger_eval.py select
 """

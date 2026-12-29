@@ -15,8 +15,8 @@ La partición 60/40 entre `train` y `holdout` no se guarda: sale de un hash del 
 ```sh
 python3 tests/evals/triggering/trigger_eval.py validate
 python3 tests/evals/triggering/trigger_eval.py split
-python3 tests/evals/triggering/trigger_eval.py run --model claude-opus-5-5 --split train --dry-run
-python3 tests/evals/triggering/trigger_eval.py run --model claude-opus-5-5 --split train --confirm-sessions 252
+python3 tests/evals/triggering/trigger_eval.py run --model claude-opus-5-5 --skill audita-entorno --split train --dry-run
+python3 tests/evals/triggering/trigger_eval.py run --model claude-opus-5-5 --skill audita-entorno --split train --confirm-sessions 36
 python3 tests/evals/triggering/trigger_eval.py score
 python3 tests/evals/triggering/trigger_eval.py select
 ```

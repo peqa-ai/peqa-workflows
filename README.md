@@ -91,6 +91,8 @@ flowchart LR
   G -->|No| I[Entregar el plan]
 ```
 
+Invócalo con `$peqa-workflows:audita-entorno` en Codex o `/peqa-workflows:audita-entorno` en Claude Code. Por ejemplo, «Revisa solo este proyecto y propón tres cambios reversibles, sin abrir configuraciones privadas ni historiales».
+
 El [helper local](skills/audita-entorno/references/medicion.md) funciona sin llamadas a modelos. El inventario básico no abre historiales ni configuraciones MCP. El tamaño de un archivo no basta para afirmar cuánto cuesta una sesión. Puedes consultar la [guía de limpieza](skills/audita-entorno/references/limpieza.md) antes de aplicar cambios.
 
 ## Diseño de interfaces
