@@ -166,6 +166,7 @@ def counts(data, claude):
 def usage(path, claude):
     omitted, messages, tools = Counter(), {}, {}
     previous = None
+    last_call = last_message = None
     session = None
     repeated = records = compactions = 0
 
@@ -211,6 +212,7 @@ def usage(path, claude):
                 if claude:
                     if row.get("type") == "system" and row.get("subtype") == "compact_boundary":
                         compactions += 1
+                        last_call = last_message = None
                     if row.get("type") != "assistant":
                         continue
                     msg = row["message"]
@@ -222,14 +224,22 @@ def usage(path, claude):
                         raise ValueError
                     current = counts(msg["usage"], True)
                     repeated += ident in messages
+                    if ident not in messages or ident == last_message:
+                        last_message = ident
+                        last_call = current
                     messages[ident] = current
                 else:
                     payload = row.get("payload")
-                    if row.get("type") == "event_msg" and payload.get("type") == "context_compacted":
+                    if row.get("type") == "compacted" or (
+                            row.get("type") == "event_msg" and payload.get("type") == "context_compacted"):
                         compactions += 1
+                        last_call = None
                     if row.get("type") == "response_item" and payload.get("type") == "function_call":
                         tool(payload)
                     if row.get("type") != "event_msg" or payload.get("type") != "token_count":
+                        continue
+                    if payload["info"] is None:
+                        last_call = None
                         continue
                     current = counts(payload["info"]["total_token_usage"], False)
                     if previous is not None:
@@ -237,7 +247,12 @@ def usage(path, claude):
                         if any(a < b for a, b in zip(current, previous)):
                             omitted["counter_reset"] += 1
                             break
-                    previous = current
+                    if current != previous:
+                        previous = current
+                        last_call = None
+                        last = payload["info"].get("last_token_usage")
+                        if last is not None:
+                            last_call = counts(last, False)
             except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
                 omitted["invalid_record"] += 1
 
@@ -248,7 +263,10 @@ def usage(path, claude):
     if not values:
         omitted["no_usage"] += 1
     signatures = [sig for _, _, sig in tools.values() if sig is not None]
-    return dict(tokens=totals, records=records, repeated=repeated, tool_calls=len(tools),
+    last_input = None
+    if last_call is not None and not omitted:
+        last_input = dict(total=last_call[0] + last_call[1], cached=last_call[1])
+    return dict(tokens=totals, last_input=last_input, records=records, repeated=repeated, tool_calls=len(tools),
                 mcp_calls=sum(mcp for mcp, _, _ in tools.values()),
                 agent_calls=sum(agent for _, agent, _ in tools.values()),
                 repeated_calls=len(signatures) - len(set(signatures)),

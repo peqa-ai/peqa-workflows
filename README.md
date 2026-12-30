@@ -2,7 +2,7 @@
 
 Nueve skills para auditar el entorno de agentes, decidir, implementar con agentes, diseñar interfaces, revisar, mantener estándares de código, redactar documentos formales en lenguaje claro y conservar contexto entre sesiones. Funcionan en **Codex y Claude Code**, también dentro de **T3 Code** y de **Orca**, con integración propia en ambos. Se adaptan al proyecto donde los uses.
 
-`0.34.0` · Borrador público para revisión manual · [Licencia MIT](LICENSE)
+`0.35.0` · Borrador público para revisión manual · [Licencia MIT](LICENSE)
 
 ## Para quién es
 
@@ -11,6 +11,8 @@ PEQA workflows está pensado para equipos. Busca que el trabajo salga igual de b
 - Cada cambio termina en un PR y la persona decide si se mezcla.
 - Cada PR pasa por una revisión independiente, con tres pasadas como guía.
 - Las decisiones y convenciones del proyecto se guardan como memorias, y la siguiente sesión las recupera antes de empezar.
+
+Desde `0.35.0`, pide a `dirige` «deja un resumen para retomar mañana» o a `audita-entorno` «comprueba si conviene renovar el contexto». La [guía de continuidad](references/continuity.md) incluye ejemplos para detectar entradas grandes, evitar lecturas repetidas y preparar una revisión ciega. El helper funciona sin iniciar otra sesión ni activar un registro.
 
 Desde `0.32.0`, `dirige` resuelve un arreglo acotado directamente y [reparte el trabajo](references/efficient-execution.md) cuando conviene separar entregables. Por ejemplo, «corrige el mensaje de error y comprueba su prueba» puede quedarse con el padre. «Actualiza el contrato y sus dos clientes» permite separar responsables. Ambos conservan la revisión y los controles del proyecto.
 
