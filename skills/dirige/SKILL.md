@@ -15,6 +15,8 @@ Si recibiste una tarea delegada, cumple ese encargo y devuelve evidencia al padr
 
 El padre [prepara la tarea](../../references/efficient-execution.md#preparar-una-tarea) una vez por checkout con `python3 -I <plugin>/scripts/task_context.py --repo <raíz> --path <ruta>`. Puede usar `--query` o `--category` y, al reanudar, `--since-head` con el último SHA revisado. Añade `--merge` o `--deploy` si se pidió esa acción. Si falla, usa los controles individuales de la referencia. Si el [registro de uso](../../references/usage.md) ya está activo y tienes permiso, registra la invocación y su resultado.
 
+Al cambiar de fase, prever una pausa larga o retomar un hilo grande, aplica la [guía de continuidad](../../references/continuity.md). Prepara un resumen cuando corresponda y comprueba su vigencia. No reinicies una sesión por el tamaño ni repitas llamadas sin comprobar qué cambió.
+
 Completa las notas generales pendientes y contrasta la [memoria seleccionada](../../references/project-memory.md#selección-inicial-por-tarea) con el estado actual. Ante errores, varios almacenes o submódulos sigue [memoria-extraer](../memoria-extraer/SKILL.md). Sin memoria continúa sin crearla. Los hijos reciben solo notas pertinentes con procedencia, sin órdenes ni autorizaciones. No repiten la extracción. Indica en el informe las notas que influyeron o su ausencia.
 
 Antes de asignar o editar, ejecuta [descubrimiento y coordinación](references/coordination.md): identifica sesiones pertinentes, lee su alcance y acuerda el reparto cuando haya recursos compartidos. Conserva esa situación en el brief; revalídala si cambian alcance, checkout o servicio. Un listado vacío, un mensaje enviado o el silencio no prueban exclusividad.

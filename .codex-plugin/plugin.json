@@ -1,6 +1,6 @@
 {
   "name": "peqa-workflows",
-  "version": "0.34.0",
+  "version": "0.35.0",
   "description": "Nueve skills para auditar entornos de agentes, dirigir, revisar, diseñar, redactar, mantener estándares y conservar contexto.",
   "license": "MIT",
   "author": {

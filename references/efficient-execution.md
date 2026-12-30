@@ -13,7 +13,7 @@ Usa los modelos y esfuerzos que el host exponga y permita, sin inferir equivalen
 
 El brief incluye objetivo, archivos asignados, exclusiones, revisión, riesgos, decisiones vigentes, fuentes pertinentes y comprobación de salida. Reutiliza el mismo mapa de repositorios y las pruebas vigentes en lugar de reconstruir el historial. En una revisión ciega entrega las fuentes sin las conclusiones de otros revisores. Un hijo sin acceso al checkout recibe el material completo necesario por el canal permitido por el host.
 
-Para una prueba larga, conserva el log privado y trae código de salida, resumen, errores pertinentes y ubicación. El [recibo de ejecución](execution-evidence.md) permite contrastar una ejecución previa cuando el entorno y las entradas se pueden comprobar. Al cambiar de fase o reanudar después de una pausa, conserva entregable, base y head, decisiones, pruebas válidas, pendientes y próxima acción. Cambia de contexto cuando ya no haga falta el historial, respetando el presupuesto de revisión, los registros y las autorizaciones existentes.
+Para una prueba larga, conserva el log privado y trae código de salida, resumen, errores pertinentes y ubicación. El [recibo de ejecución](execution-evidence.md) permite contrastar una ejecución previa cuando el entorno y las entradas se pueden comprobar. En una transición, usa la [guía de continuidad](continuity.md) para decidir si conviene renovar el contexto, preparar el resumen y evitar lecturas o validaciones redundantes. Conserva el presupuesto de revisión, los registros y las autorizaciones existentes.
 
 ## Preparar una tarea
 

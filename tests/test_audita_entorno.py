@@ -85,6 +85,7 @@ class AuditTests(unittest.TestCase):
         f = self.write(SECRET, "\n".join(map(json.dumps, [row(1), row(3)])))
         a = self.audit("usage", "claude", f)
         self.assertEqual(a["tokens"], dict(new_input=25, cached_input=40, output=3))
+        self.assertEqual(a["last_input"], dict(total=65, cached=40))
         self.assertEqual(a["mcp_calls"], 1)
         self.assertEqual(a["repeated"], 1)
 
@@ -99,8 +100,36 @@ class AuditTests(unittest.TestCase):
             snapshot(20), snapshot(20), snapshot(50), tool, tool])))
         a = self.audit("usage", "codex", f)
         self.assertEqual(a["tokens"], dict(new_input=38, cached_input=12, output=10))
+        self.assertIsNone(a["last_input"])
         self.assertEqual(a["tool_calls"], 1)
         self.assertEqual(a["mcp_calls"], 0)
+
+    def test_last_input_uses_the_generation_and_expires_at_compaction(self):
+        total = dict(input_tokens=900000, cached_input_tokens=300000, output_tokens=200)
+        last = dict(input_tokens=130000, cached_input_tokens=90000, output_tokens=20)
+        info = dict(total_token_usage=total, last_token_usage=last)
+        event = dict(type="event_msg", payload=dict(type="token_count", info=info))
+        data = json.dumps(event)
+        report = self.audit("usage", "codex", self.write("session", data))
+        self.assertEqual(report["last_input"], dict(total=130000, cached=90000))
+        for marker in [dict(type="compacted"), dict(type="event_msg", payload=dict(type="context_compacted"))]:
+            log = "\n".join([data, json.dumps(marker), data])
+            self.assertIsNone(self.audit("usage", "codex", self.write("session", log))["last_input"])
+        info["last_token_usage"] = dict(last, cached_input_tokens=-1)
+        report = self.audit("usage", "codex", self.write("session", json.dumps(event)))
+        self.assertIsNone(report["last_input"])
+        self.assertEqual(report["tokens"]["new_input"], 600000)
+
+    def test_late_claude_block_does_not_replace_newer_context(self):
+        def event(ident, n):
+            usage = dict(input_tokens=n, cache_creation_input_tokens=0,
+                         cache_read_input_tokens=20, output_tokens=1)
+            return json.dumps(dict(type="assistant", message=dict(id=ident, usage=usage)))
+
+        log = "\n".join([event("a", 33), event("b", 17), event("a", 33)])
+        self.assertEqual(self.audit("usage", "claude", self.write("session", log))["last_input"]["total"], 37)
+        marker = json.dumps(dict(type="system", subtype="compact_boundary"))
+        self.assertIsNone(self.audit("usage", "claude", self.write("session", log + "\n" + marker))["last_input"])
 
     def test_unknown_missing_negative_and_invalid_json(self):
         for payload in ({}, {"input_tokens": False, "output_tokens": 1},
