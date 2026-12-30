@@ -80,6 +80,8 @@ Desde `0.33.0`, [audita-entorno](skills/audita-entorno/SKILL.md) ayuda a limpiar
 
 ```mermaid
 flowchart LR
+  accTitle: Auditoría del entorno de agentes
+  accDescr: El inventario local permite comparar uso y calidad o señalar las mediciones pendientes. Se priorizan cambios reversibles. Solo se aplican y verifican con autorización.
   A[Alcance autorizado] --> B[Inventario local]
   B --> C{¿Hay mediciones comparables?}
   C -->|Sí| D[Contrastar uso y calidad]
@@ -404,6 +406,8 @@ Desde la raíz del plugin:
 ```sh
 python3 -m unittest discover -s tests -v
 ```
+
+Antes de publicar, comprueba que [Compatibilidad web](.github/workflows/site.yml) haya pasado para el commit candidato. El control compila la documentación, los diagramas accesibles y el catálogo de [workflows.peqa.ai](https://workflows.peqa.ai) con el README de ese commit. Puedes ejecutarlo manualmente desde Actions. La publicación de una versión estable permite que ambos sitios recojan el catálogo.
 
 Las pruebas usan repositorios temporales y datos sintéticos. También comprueban el paquete: que los tres manifiestos coincidan, que cada skill se llame como su carpeta y que los enlaces relativos de la documentación existan. [El CI](.github/workflows/ci.yml) ejecuta la misma suite en cada PR, en Linux y macOS.
 
