@@ -35,14 +35,15 @@ Los pocos comentarios decían lo que el código no puede, por ejemplo «DictWrit
 
 La medición de noviembre justificaba dejar el helper en el banco para aquellos proyectos pequeños. En un proyecto real grande, un cambio hecho con `dirige` sí acumuló cabeceras con la historia del cambio, JSDoc que repetía tipos y narración de pruebas. También había advertencias útiles sobre carreras. Contar líneas localiza trabajo para revisar, pero no permite decidir cuáles sobran ni atribuir a `dirige` otros cambios del proyecto.
 
-Ahora [el criterio compartido](../references/coding-standards.md#comentarios-en-el-código) llega al autor, a cada hijo y al revisor. El modo `comments` ayuda a recorrer diffs repartidos entre archivos o leídos por partes. El banco conserva `scan` para las demás señales. No se midió el efecto de este cambio sobre la conducta ni el costo en sesiones nuevas.
+Ahora [la prohibición de añadir comentarios salvo necesidad excepcional](../references/coding-standards.md#comentarios-en-el-código) llega al autor, a cada hijo y al revisor. El modo `comments` ayuda a recorrer diffs repartidos entre archivos o leídos por partes. El banco conserva `scan` para las demás señales. No se midió el efecto de este cambio sobre la conducta ni el costo en sesiones nuevas.
 
 ## Casos sintéticos para comprobar las instrucciones
 
 | Situación | Resultado esperado |
 | --- | --- |
-| El padre implementa sin estándar local. Un hijo recibe otra tarea sin historial. | Ambos reciben el mismo criterio antes de escribir. Las decisiones del encargo van al informe. |
-| Un componente lleva una cabecera histórica, JSDoc por cada propiedad y una advertencia sobre entregas duplicadas. | Al integrar se quitan la cabecera y los textos que repiten tipos. Se conserva el riesgo de duplicados. |
-| La prueba repite su título y anuncia cada clic. El proyecto exige documentar la API pública. | Se retira la narración de la prueba y se mantiene la documentación exigida. |
-| Una revisión directa encuentra el mismo patrón en varias líneas sin estándar local. | En `lite` y `deep` queda una observación agrupada con un ejemplo, sin bloqueo ni comentarios en línea. |
-| El mapa se truncó o el PR solo está disponible como diff. | Se revisan manualmente las partes sin cubrir. El código previo y los cambios ajenos quedan fuera. |
+| El padre implementa sin estándar local. Un hijo recibe otra tarea sin historial. | Ambos aplican la prohibición antes de escribir. Las decisiones del encargo van al informe. |
+| Un componente lleva una cabecera histórica, JSDoc por propiedad y una explicación útil de una carrera que una prueba puede reproducir. | Se eliminan los tres tipos de comentario y se protege el comportamiento con la prueba. |
+| Una restricción externa imposible de expresar o comprobar localmente evita una pérdida irreversible de datos. | Se admite la advertencia mínima y se justifica la excepción en el informe. |
+| La prueba anuncia cada clic y el proyecto exige documentar la API pública en el código. | Se retira la narración y se conserva solo la documentación exigida. |
+| Una revisión directa encuentra un solo comentario prescindible sin estándar local. | En `lite` y `deep` se exigen cambios por incumplimiento de requisitos. El criterio de estándares sigue sin aplicar. |
+| El mapa se truncó o el PR solo está disponible como diff. | Se revisan manualmente las partes sin cubrir, incluidos los comentarios al final de línea. El código previo y los cambios ajenos quedan fuera. |
