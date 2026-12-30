@@ -1,12 +1,10 @@
 name: Compatibilidad web
 
 on:
+  # Build release candidates before merge. Other documentation changes are
+  # checked on main without downloading Chromium twice for each edit.
   pull_request:
-    paths:
-      - README.md
-      - plugin.json
-      - 'skills/*/SKILL.md'
-      - '.github/workflows/site.yml'
+    paths: [plugin.json]
   push:
     branches: [main]
     paths: [README.md, plugin.json, 'skills/*/SKILL.md', '.github/workflows/site.yml']
