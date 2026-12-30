@@ -2,7 +2,7 @@
 
 Nueve skills para auditar el entorno de agentes, decidir, implementar con agentes, diseñar interfaces, revisar, mantener estándares de código, redactar documentos formales en lenguaje claro y conservar contexto entre sesiones. Funcionan en **Codex y Claude Code**, también dentro de **T3 Code** y de **Orca**, con integración propia en ambos. Se adaptan al proyecto donde los uses.
 
-`0.33.0` · Borrador público para revisión manual · [Licencia MIT](LICENSE)
+`0.34.0` · Borrador público para revisión manual · [Licencia MIT](LICENSE)
 
 ## Para quién es
 
@@ -228,6 +228,16 @@ Cada hijo tiene su estándar, con las reglas de su stack. El del padre lleva las
 ```
 
 Un cambio en `services/api/` aplica las reglas comunes del padre y las de la API; uno en `apps/web/`, las comunes y las del frontend. Un hijo sin inicializar tiene estándar desconocido, no vacío, y la revisión lo declara. [Formato, enrutamiento y helper](references/coding-standards.md) · [Retro](skills/estandares/references/retro.md) · [Automatizar reglas](skills/estandares/references/automatizar.md).
+
+### Comentarios en el código
+
+Desde `0.34.0`, el código se escribe sin comentarios salvo donde alguien que lo edite rompería algo sin aviso: una restricción de fuera, una decisión que parece un error o lo que exige una herramienta. Por ejemplo, `// Safari pierde el foco si el diálogo se cierra antes de este frame.` se queda. Se va un `/** Si el panel está abierto. */` sobre `isOpen: boolean`.
+
+- **`dirige`** copia la regla en cada brief. Antes de la revisión lista con un helper los comentarios que añade el cambio y borra los que sobran. El informe final dice cuántas líneas quedan y por qué.
+- **`revisa`** los reúne en un solo hallazgo que no bloquea el PR.
+- **`ui-design`** ya no anota la fuente de cada token en un comentario: va en su informe.
+
+Los comentarios que ya tenías no se tocan, y una regla concreta de tu proyecto, como documentar cada función exportada, manda sobre esta. El efecto en sesiones reales está por medir. [Regla y helper](references/code-comments.md) · [Por qué cambió](tests/patch-signals-scenarios.md#decisión).
 
 ## Evidencia visual
 

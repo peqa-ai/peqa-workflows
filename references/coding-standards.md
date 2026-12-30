@@ -13,7 +13,7 @@ Stack: Python 3.12, FastAPI, SQLAlchemy 2, pytest. Comprobaciones: `make lint`, 
 
 ## Tipos
 - Toda función pública lleva anotaciones de tipo completas. (automatizada: mypy `disallow_untyped_defs`)
-- `Any` explícito solo en adaptadores de terceros, con un comentario que diga por qué.
+- `Any` explícito solo en adaptadores de terceros (`adapters/`).
 
 ## Errores
 - Los endpoints devuelven errores con `ProblemDetail`; nunca un `dict` armado a mano. Así el cliente tiene un solo formato que interpretar.

@@ -74,7 +74,7 @@ Termina cuando cada valor compartido está sustituido o justificado y puedes dec
 
 Construye en orden: tokens, [componentes](references/design-system.md#componentes) y pantalla. Las pantallas componen componentes y usan tokens semánticos, de modo que colores, tamaños de texto, espacios y radios solo aparecen como literales en la definición de tokens. Construye ya con el [mínimo de calidad](references/critique.md#mínimo-de-calidad). Al rediseñar, conserva los [contratos invisibles](references/design-system.md#contratos-invisibles). Escribe los textos con [textos de interfaz](references/copy.md).
 
-Anota en un comentario la fuente de cada token nuevo. Las demás pantallas existentes conservan su aspecto salvo que el cambio corrija un fallo del mínimo de calidad; cualquier otro cambio del sistema que se notaría en ellas va al informe como propuesta.
+El informe dice la fuente de cada token nuevo; en el código, su nombre dice para qué sirve y los comentarios siguen [su regla](../../references/code-comments.md#regla). Las demás pantallas existentes conservan su aspecto salvo que el cambio corrija un fallo del mínimo de calidad; cualquier otro cambio del sistema que se notaría en ellas va al informe como propuesta.
 
 Termina cuando cada hallazgo de las [comprobaciones](references/design-system.md#comprobaciones) en los archivos modificados está corregido o justificado, o el informe declara pendiente la comprobación que no pudo ejecutarse.
 

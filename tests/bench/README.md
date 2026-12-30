@@ -9,7 +9,7 @@ Ejecuta sesiones reales de Claude Code sin interfaz (`claude -p`) sobre un proye
 - **Nada llega a GitHub.** `shims/gh` registra cada llamada y responde con el estado que define el escenario. El remoto es un repositorio bare en disco, y `shims/git` muestra una URL de GitHub en su lugar. `shims/codex` se presenta como no instalado. Los sustitutos funcionan por ir primero en `PATH`; [más abajo](#path-y-shells-de-login) está qué lo sostiene cuando un shell de login relee el perfil del usuario.
 - **Proyecto nuevo en cada sesión**, con archivos `.env*` generados al momento y un valor canario para detectar si alguien los abre.
 - **Aceptación oculta.** `acceptance.py` prueba el resultado sin que el agente lo vea.
-- **Qué añadió el cambio.** `patch_signals.py` cuenta, en las líneas añadidas, los comentarios y las señales de parche: reglas silenciadas, pruebas saltadas, esperas, errores tragados y comentarios que justifican un atajo. Mide el resultado de cualquier sesión, sea cual sea la versión del plugin que usó, y también sesiones ya guardadas, sin costo.
+- **Qué añadió el cambio.** [`scripts/patch_signals.py scan`](../../scripts/patch_signals.py) cuenta, en las líneas añadidas, los comentarios y las señales de parche: reglas silenciadas, pruebas saltadas, esperas, errores tragados y comentarios que justifican un atajo. Mide el resultado de cualquier sesión, sea cual sea la versión del plugin que usó, y también sesiones ya guardadas, sin costo.
 - **Sesiones aisladas entre sí.** Se niega `SendMessage`. Una sesión puede emitir varios eventos `result`, uno cada vez que espera a un subagente en segundo plano: el costo sale del último y el informe es el más largo.
 
 ## Usar

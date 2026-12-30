@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Read-only list of the comments and patch signals a change adds. A measuring instrument of the bench.
+"""Read-only list of the comments and patch signals a change adds.
 
 Scans only the lines the change adds, in files with a known code extension,
-between the merge base and HEAD or, when asked, the working tree. Reports as
-JSON every whole-line comment added, and the lines that look like a patch over
-a problem instead of its fix: a silenced check, a skipped or focused test, a
-timer or sleep, a swallowed error, a comment that justifies a shortcut.
+between the merge base and HEAD or, when asked, the working tree.
+
+`comments` groups the whole-line comments added into blocks, for the rule in
+references/code-comments.md, and flags the long ones and those that cite a
+ticket or an ADR. `scan`, the instrument of the bench, reports every comment
+line and the lines that look like a patch over a problem instead of its fix: a
+silenced check, a skipped or focused test, a timer or sleep, a swallowed error,
+a comment that justifies a shortcut.
 
 A signal is a prompt to look, not a defect: a timer can be the right code and
 a comment can say what the code cannot. Nothing is changed, no filter or hook
@@ -20,7 +24,8 @@ import subprocess
 import sys
 
 MAX_FILES = 300  # changed files scanned
-MAX_SIGNALS = 200  # signals listed; counts stay exact
+MAX_SIGNALS = 200  # signals or comment blocks listed; counts stay exact
+MAX_COMMENT = 2  # lines a comment block takes before it is flagged as long
 MAX_LINE = 400  # characters of an added line that are matched
 MAX_TEXT = 160  # characters of a line shown in a signal
 MAX_FILE = 1024 * 1024  # bytes read from an untracked file
@@ -66,6 +71,8 @@ JUSTIFIES = re.compile(
     r'\bquick fix|\barreglo rápido|\bparche\b|\bhack\b|\bflaky\b|\binestable\b|\bstopgap\b|\bhasta que\b|'
     r'\buntil\b.{0,40}\b(?:fixed|lands|resolved)|\bto avoid (?:the |a )?(?:failure|error|flak|race)|'
     r'\bpara evitar (?:el |la |un |una )?(?:fallo|error|carrera)|\bshould not be needed|\bno debería hacer falta)')
+REFERENCE = re.compile(r'#\d{2,}\b|\bADR[ -]?\d+|\b(?!(?:UTF|ISO|SHA|RFC|AES|CVE|CWE|WCAG)-)[A-Z][A-Z0-9]+-\d{2,}\b')
+BLOCK_ENDS = (('/*', '*/'), ('{/*', '*/'), ('<!--', '-->'))
 ORDER = ('suppression', 'skipped_test', 'swallowed_error', 'timing', 'justification_comment', 'comment')
 LIMITS = ['A_SIGNAL_IS_A_PROMPT_TO_LOOK_NOT_A_DEFECT', 'ONLY_KNOWN_CODE_EXTENSIONS_SCANNED',
           'DOCSTRINGS_AND_TRAILING_COMMENTS_NOT_LISTED', 'MARKDOWN_AND_CONFIGURATION_NOT_SCANNED']
@@ -174,6 +181,8 @@ def comment_text(line, extension):
         return line[1:].strip()
     if extension in SLASH and line.startswith('//'):
         return line[2:].strip()
+    if extension in SLASH and line.startswith('{/*'):
+        return line.strip('{}/* ').strip()
     if extension in BLOCK and (line.startswith(('/*', '*/')) or line == '*' or line.startswith('* ')):
         return line.strip('/* ').strip()
     if extension in DASH and line.startswith('--'):
@@ -181,6 +190,37 @@ def comment_text(line, extension):
     if extension in MARKUP and line.startswith('<!--'):
         return line[4:].replace('-->', '').strip()
     return None
+
+
+def read_comments(lines, extension):
+    """[(number, stripped line, comment text or None)]; text inside an open block needs no leading `*`."""
+    read, closing, last = [], None, None
+    for number, raw in lines:
+        line = raw.strip()[:MAX_LINE]
+        inside = closing if last == number - 1 else None
+        comment = line.strip('/*{}-> ').strip() if inside else comment_text(line, extension)
+        if comment is not None and not inside:
+            inside = next((end for start, end in BLOCK_ENDS if line.startswith(start)), None)
+        closing = inside if inside and inside not in line else None
+        read.append((number, line, comment))
+        last = number
+    return read
+
+
+def comment_blocks(lines, extension):
+    """[(first line, comment lines, text)] of the added blocks; a silenced check is a signal, not a comment."""
+    blocks, last = [], None
+    for number, line, comment in read_comments(lines, extension):
+        if comment is None or SUPPRESSION.search(line):
+            last = None
+            continue
+        if last != number - 1:
+            blocks.append([number, 0, []])
+        if comment:
+            blocks[-1][1] += 1
+            blocks[-1][2].append(comment)
+        last = number
+    return [(number, count, ' '.join(text)) for number, count, text in blocks if count]
 
 
 def is_test(path):
@@ -191,11 +231,9 @@ def is_test(path):
 def classify(lines, extension):
     """[(kind, line number, text)] for the added lines of one file."""
     found, previous = [], None
-    for number, raw in lines:
-        line = raw.strip()[:MAX_LINE]
+    for number, line, comment in read_comments(lines, extension):
         if not line:
             continue
-        comment = comment_text(line, extension)
         shell = extension in SHELL
         if SUPPRESSION.search(line):
             kind = 'suppression'
@@ -218,7 +256,8 @@ def classify(lines, extension):
     return found
 
 
-def scan(repo, base, uncommitted=False):
+def added_lines(repo, base, uncommitted):
+    """(report header, [(path, extension, added lines)]) of the change."""
     if not repo or not os.path.isdir(repo):
         raise CheckError('GIT_REPOSITORY_REQUIRED')
     try:
@@ -240,32 +279,51 @@ def scan(repo, base, uncommitted=False):
         untracked = git(top, 'ls-files', '-z', '--others', '--exclude-standard').split(b'\0')[:-1]
         files += [(os.fsdecode(name), None, True) for name in untracked if not name.endswith(b'/')]
     files = sorted(item for item in files if os.path.splitext(item[0])[1].lower() in CODE)
-    truncated = ['CHANGED_FILES'] if len(files) > MAX_FILES else []
-    signals, lines_added = [], 0
-    for path, previous, untracked in files[:MAX_FILES]:
-        lines = added_from_file(top, path) if untracked else added_from_diff(top, target, path, previous)
-        lines_added += len(lines)
-        tested = is_test(path)
-        for kind, number, text in classify(lines, os.path.splitext(path)[1].lower()):
-            signals.append({'kind': kind, 'path': path, 'line': number, 'text': text[:MAX_TEXT], 'in_test': tested})
-    counts = {kind: sum(1 for signal in signals if signal['kind'] == kind) for kind in ORDER}
-    signals.sort(key=lambda signal: (ORDER.index(signal['kind']), signal['path'], signal['line']))
-    if len(signals) > MAX_SIGNALS:
-        truncated.append('SIGNALS')
+    added = [(path, os.path.splitext(path)[1].lower(),
+              added_from_file(top, path) if untracked else added_from_diff(top, target, path, previous))
+             for path, previous, untracked in files[:MAX_FILES]]
     return {
         'schema_version': 1,
         'base': base_sha,
         'merge_base': merge_base,
         'head': head,
         'uncommitted': uncommitted,
-        'files_scanned': min(len(files), MAX_FILES),
-        'lines_added': lines_added,
-        'counts': counts,
-        'signals': signals[:MAX_SIGNALS],
-        'truncated': truncated,
-        'limits': LIMITS + (['WORKING_FILES_INCLUDED'] if uncommitted else ['UNCOMMITTED_AND_UNTRACKED_CHANGES_NOT_INCLUDED']),
+        'files_scanned': len(added),
+        'lines_added': sum(len(lines) for _, _, lines in added),
+        'truncated': ['CHANGED_FILES'] if len(files) > MAX_FILES else [],
+        'limits': LIMITS + (['WORKING_FILES_INCLUDED'] if uncommitted
+                            else ['UNCOMMITTED_AND_UNTRACKED_CHANGES_NOT_INCLUDED']),
         'notice': 'Read-only. A signal is a prompt to look, not a defect.',
-    }
+    }, added
+
+
+def scan(repo, base, uncommitted=False):
+    report, added = added_lines(repo, base, uncommitted)
+    signals = [{'kind': kind, 'path': path, 'line': number, 'text': text[:MAX_TEXT], 'in_test': is_test(path)}
+               for path, extension, lines in added for kind, number, text in classify(lines, extension)]
+    signals.sort(key=lambda signal: (ORDER.index(signal['kind']), signal['path'], signal['line']))
+    report['counts'] = {kind: sum(1 for signal in signals if signal['kind'] == kind) for kind in ORDER}
+    report['signals'] = signals[:MAX_SIGNALS]
+    if len(signals) > MAX_SIGNALS:
+        report['truncated'].append('SIGNALS')
+    return report
+
+
+def comments(repo, base, uncommitted=False):
+    report, added = added_lines(repo, base, uncommitted)
+    blocks = []
+    for path, extension, lines in added:
+        for number, count, text in comment_blocks(lines, extension):
+            flags = [name for name, found in (('long', count > MAX_COMMENT), ('reference', REFERENCE.search(text))) if found]
+            blocks.append({'path': path, 'line': number, 'lines': count, 'flags': flags, 'text': text[:MAX_TEXT]})
+    report['comment_lines'] = sum(block['lines'] for block in blocks)
+    report['comment_percent'] = round(100 * report['comment_lines'] / max(report['lines_added'], 1), 1)
+    report['blocks_total'] = len(blocks)
+    blocks.sort(key=lambda block: not block['flags'])  # flagged first, so a cut list keeps them
+    report['blocks'] = blocks[:MAX_SIGNALS]
+    if len(blocks) > MAX_SIGNALS:
+        report['truncated'].append('BLOCKS')
+    return report
 
 
 class Parser(argparse.ArgumentParser):
@@ -275,14 +333,17 @@ class Parser(argparse.ArgumentParser):
 
 def main(argv=None):
     parser = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('action', choices=['scan'])
+    parser.add_argument('action', choices=['scan', 'comments'])
     parser.add_argument('--repo', required=True, help='checkout that holds the change')
     parser.add_argument('--base', required=True, help='ref the change will merge into; its merge base with HEAD is used')
     parser.add_argument('--uncommitted', action='store_true',
                         help='scan the working tree: staged, unstaged and untracked files too')
     try:
         args = parser.parse_args(argv)
-        print(json.dumps(scan(args.repo, args.base, args.uncommitted), indent=2, ensure_ascii=False))
+        if args.action == 'comments':
+            print(json.dumps(comments(args.repo, args.base, args.uncommitted), ensure_ascii=False))
+        else:
+            print(json.dumps(scan(args.repo, args.base, args.uncommitted), indent=2, ensure_ascii=False))
         return 0
     except CheckError as exc:
         print(json.dumps({'error': str(exc)}), file=sys.stderr)

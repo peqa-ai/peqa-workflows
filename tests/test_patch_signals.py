@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 
-SCRIPT = Path(__file__).resolve().parent / "bench/patch_signals.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts/patch_signals.py"
 
 
 class PatchSignalsTests(unittest.TestCase):
@@ -144,6 +144,46 @@ class PatchSignalsTests(unittest.TestCase):
         self.commit("main avanza")
         self.git("switch", "-q", "cambio")
         self.assertEqual(self.kinds(self.scan()), [("comment", "src/app.py", 6)])
+
+    def comments(self, *args):
+        code, out, err = self.cli("comments", "--base", "main", *args)
+        self.assertEqual((code, err), (0, ""))
+        return json.loads(out)
+
+    def test_comments_are_grouped_in_blocks_and_flagged(self):
+        self.write("web/Panel.tsx", "/**\n * Panel lateral del pedido (#481).\n *\n * Lo dibuja la página, según el ADR 12,\n"
+                                    " * para que sobreviva al cierre.\n */\nexport function Panel() {\n"
+                                    "  // Safari pierde el foco sin este frame.\n  const x = 1; // al final\n"
+                                    "  // eslint-disable-next-line no-console -- arranque\n  console.log(x);\n"
+                                    "  return (\n    <div>\n      {/* Título */}\n      <h1 />\n    </div>\n  );\n}\n")
+        self.write("web/panel.css", "/* abre\n   sin asterisco UTF-8\n*/\n.a { top: 0; }\n")
+        self.commit()
+        data = self.comments()
+        self.assertEqual([(b["path"], b["line"], b["lines"], b["flags"]) for b in data["blocks"]],
+                         [("web/Panel.tsx", 1, 3, ["long", "reference"]), ("web/Panel.tsx", 8, 1, []),
+                          ("web/Panel.tsx", 14, 1, []), ("web/panel.css", 1, 2, [])])
+        self.assertEqual(data["blocks"][2]["text"], "Título")
+        self.assertEqual((data["comment_lines"], data["blocks_total"], data["lines_added"]), (7, 4, 22))
+        self.assertEqual(data["comment_percent"], 31.8)
+        self.assertEqual(self.scan()["counts"]["comment"], 7)
+
+    def test_a_block_ends_where_the_added_lines_stop_being_contiguous(self):
+        self.write("web/a.ts", "/*\nprimera\n*/\nconst a = 1;\n")
+        self.git("switch", "-q", "main")
+        self.write("web/a.ts", "/*\nprimera\n*/\nconst a = 1;\n")
+        self.commit("main trae el archivo")
+        self.git("switch", "-q", "-C", "cambio")
+        self.write("web/a.ts", "/*\nprimera\n*/\n// uno\nconst a = 1;\nconst b = 2;\n// dos\n// tres\n")
+        self.commit()
+        self.assertEqual([(b["line"], b["lines"]) for b in self.comments()["blocks"]], [(4, 1), (7, 2)])
+
+    def test_flagged_blocks_survive_a_cut_list_and_no_comment_is_zero(self):
+        self.assertEqual((self.comments()["comment_percent"], self.comments()["blocks"]), (0.0, []))
+        self.write("src/muchos.py", "".join(f"# nota\nx{n} = {n}\n" for n in range(220)) + "# ver TIENDA-204\n")
+        self.commit()
+        data = self.comments()
+        self.assertEqual((data["blocks_total"], len(data["blocks"]), data["truncated"]), (221, 200, ["BLOCKS"]))
+        self.assertEqual(data["blocks"][0]["flags"], ["reference"])
 
     def test_plain_comments_are_dropped_first_when_the_list_is_cut(self):
         self.write("src/muchos.py", "".join(f"# nota {n}\n" for n in range(260)) + "time.sleep(1)\n")
