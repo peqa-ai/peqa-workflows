@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Read-only list of the comments and patch signals a change adds. A measuring instrument of the bench.
+"""Read-only inspection of the lines a change adds.
 
-Scans only the lines the change adds, in files with a known code extension,
-between the merge base and HEAD or, when asked, the working tree. Reports as
-JSON every whole-line comment added, and the lines that look like a patch over
-a problem instead of its fix: a silenced check, a skipped or focused test, a
-timer or sleep, a swallowed error, a comment that justifies a shortcut.
+comments maps paths to likely whole-line comment locations, without source
+text. The bench uses scan for detailed signals, including silenced checks,
+skipped or focused tests, timers, swallowed errors and possible shortcuts.
 
 A signal is a prompt to look, not a defect: a timer can be the right code and
 a comment can say what the code cannot. Nothing is changed, no filter or hook
@@ -21,6 +19,7 @@ import sys
 
 MAX_FILES = 300  # changed files scanned
 MAX_SIGNALS = 200  # signals listed; counts stay exact
+MAX_LOCATIONS = 2000
 MAX_LINE = 400  # characters of an added line that are matched
 MAX_TEXT = 160  # characters of a line shown in a signal
 MAX_FILE = 1024 * 1024  # bytes read from an untracked file
@@ -124,7 +123,7 @@ def blank_filters(top):
 
 def changed_files(top, target):
     """[(path, previous path or None)] of files the change adds, modifies or renames."""
-    fields = git(top, *target, '--name-status', '-z', '-M').split(b'\0')[:-1]
+    fields = git(top, *target, '--no-ext-diff', '--no-textconv', '--name-status', '-z', '-M').split(b'\0')[:-1]
     files, position = [], 0
     while position < len(fields):
         status = fields[position].decode('ascii', 'replace')
@@ -150,22 +149,24 @@ def added_from_diff(top, target, path, previous):
         elif number is not None and line.startswith('+'):
             added.append((number, line[1:]))
             number += 1
+        elif number is not None and line.startswith(' '):
+            number += 1
     return added
 
 
 def added_from_file(top, path):
-    """Every line of an untracked regular file; a link or an oversized file adds nothing."""
+    """Return None for skipped untracked files."""
     try:
         fd = os.open(os.path.join(top, path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return None
+            raw = stream.read(MAX_FILE + 1)
     except OSError:
-        return []
-    with os.fdopen(fd, 'rb') as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            return []
-        raw = stream.read(MAX_FILE + 1)
+        return None
     if len(raw) > MAX_FILE or b'\0' in raw:
-        return []
-    return list(enumerate(raw.decode('utf-8', 'replace').split('\n'), 1))
+        return None
+    return list(enumerate(raw.decode('utf-8', 'replace').splitlines(), 1))
 
 
 def comment_text(line, extension):
@@ -174,6 +175,8 @@ def comment_text(line, extension):
         return line[1:].strip()
     if extension in SLASH and line.startswith('//'):
         return line[2:].strip()
+    if extension in {'.tsx', '.jsx'} and line.startswith('{/*') and line.endswith('*/}'):
+        return line[3:-3].strip()
     if extension in BLOCK and (line.startswith(('/*', '*/')) or line == '*' or line.startswith('* ')):
         return line.strip('/* ').strip()
     if extension in DASH and line.startswith('--'):
@@ -218,7 +221,7 @@ def classify(lines, extension):
     return found
 
 
-def scan(repo, base, uncommitted=False):
+def scan(repo, base, uncommitted=False, comments_only=False):
     if not repo or not os.path.isdir(repo):
         raise CheckError('GIT_REPOSITORY_REQUIRED')
     try:
@@ -242,30 +245,45 @@ def scan(repo, base, uncommitted=False):
     files = sorted(item for item in files if os.path.splitext(item[0])[1].lower() in CODE)
     truncated = ['CHANGED_FILES'] if len(files) > MAX_FILES else []
     signals, lines_added = [], 0
+    locations, comment_count, skipped = {}, 0, []
     for path, previous, untracked in files[:MAX_FILES]:
         lines = added_from_file(top, path) if untracked else added_from_diff(top, target, path, previous)
+        if lines is None:
+            skipped.append(path)
+            continue
         lines_added += len(lines)
+        extension = os.path.splitext(path)[1].lower()
+        if comments_only:
+            for number, raw in lines:
+                if comment_text(raw.strip()[:MAX_LINE], extension):
+                    if comment_count < MAX_LOCATIONS:
+                        locations.setdefault(path, []).append(number)
+                    comment_count += 1
+            continue
         tested = is_test(path)
-        for kind, number, text in classify(lines, os.path.splitext(path)[1].lower()):
+        for kind, number, text in classify(lines, extension):
             signals.append({'kind': kind, 'path': path, 'line': number, 'text': text[:MAX_TEXT], 'in_test': tested})
-    counts = {kind: sum(1 for signal in signals if signal['kind'] == kind) for kind in ORDER}
-    signals.sort(key=lambda signal: (ORDER.index(signal['kind']), signal['path'], signal['line']))
-    if len(signals) > MAX_SIGNALS:
-        truncated.append('SIGNALS')
-    return {
+    result = {
         'schema_version': 1,
         'base': base_sha,
         'merge_base': merge_base,
         'head': head,
         'uncommitted': uncommitted,
-        'files_scanned': min(len(files), MAX_FILES),
+        'files_scanned': min(len(files), MAX_FILES) - len(skipped),
         'lines_added': lines_added,
-        'counts': counts,
-        'signals': signals[:MAX_SIGNALS],
         'truncated': truncated,
         'limits': LIMITS + (['WORKING_FILES_INCLUDED'] if uncommitted else ['UNCOMMITTED_AND_UNTRACKED_CHANGES_NOT_INCLUDED']),
         'notice': 'Read-only. A signal is a prompt to look, not a defect.',
     }
+    if comments_only:
+        if comment_count > MAX_LOCATIONS:
+            truncated.append('COMMENT_LINES')
+        return {**result, 'comments': locations, 'comment_lines': comment_count, 'skipped': skipped}
+    counts = {kind: sum(1 for signal in signals if signal['kind'] == kind) for kind in ORDER}
+    signals.sort(key=lambda signal: (ORDER.index(signal['kind']), signal['path'], signal['line']))
+    if len(signals) > MAX_SIGNALS:
+        truncated.append('SIGNALS')
+    return {**result, 'counts': counts, 'signals': signals[:MAX_SIGNALS]}
 
 
 class Parser(argparse.ArgumentParser):
@@ -275,14 +293,15 @@ class Parser(argparse.ArgumentParser):
 
 def main(argv=None):
     parser = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('action', choices=['scan'])
+    parser.add_argument('action', choices=['comments', 'scan'])
     parser.add_argument('--repo', required=True, help='checkout that holds the change')
     parser.add_argument('--base', required=True, help='ref the change will merge into; its merge base with HEAD is used')
     parser.add_argument('--uncommitted', action='store_true',
                         help='scan the working tree: staged, unstaged and untracked files too')
     try:
         args = parser.parse_args(argv)
-        print(json.dumps(scan(args.repo, args.base, args.uncommitted), indent=2, ensure_ascii=False))
+        result = scan(args.repo, args.base, args.uncommitted, comments_only=args.action == 'comments')
+        print(json.dumps(result, indent=2 if args.action == 'scan' else None))
         return 0
     except CheckError as exc:
         print(json.dumps({'error': str(exc)}), file=sys.stderr)

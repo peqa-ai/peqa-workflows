@@ -419,6 +419,18 @@ class ReviewChecksTests(unittest.TestCase):
         rendered = self.cli('render', '--language', 'es', report=report).stdout
         self.assertIn('§ ```Usa ``a`` y *b*```', rendered)
 
+    def test_redundant_comments_without_local_standards_are_visible_and_nonblocking(self):
+        report = self.report()
+        report['criteria']['standards'] = {'status': 'not_applicable', 'evidence': 'Sin estándar local.'}
+        report['findings'] = [{'id': 'C1', 'material': False, 'status': 'open', 'path': 'panel.tsx', 'line': 5,
+                               'evidence': 'El JSDoc repite el tipo de varias propiedades.',
+                               'minimal_fix': 'Retirar las descripciones redundantes.'}]
+        self.assertEqual(self.validate(report), {'valid': True, 'errors': []})
+        rendered = self.cli('render', '--language', 'es', report=report).stdout
+        self.assertIn('panel.tsx:5', rendered)
+        self.assertIn('El JSDoc repite', rendered)
+        self.assertIn('Aprobación sugerida', rendered)
+
     def test_standards_axis_is_optional_validated_and_rendered_next_to_requirements(self):
         report = self.report()
         self.assertEqual(self.validate(report), {'valid': True, 'errors': []}, 'reports before 0.26.0 stay valid')

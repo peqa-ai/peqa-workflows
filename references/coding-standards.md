@@ -4,6 +4,28 @@
 
 Cada repositorio tiene el suyo. En un conjunto con Git submodules, cada hijo guarda las reglas de su stack y el padre guarda las comunes y una tabla que dice qué archivo rige cada ruta.
 
+## Comentarios en el código
+
+Al escribir código o pruebas, empieza sin comentarios. Antes de añadir uno, pregúntate qué error podría cometer quien cambie esa línea si lo quitas. Si el nombre, el tipo o la prueba ya lo aclaran, omítelo. Si hay una restricción que el código no revela, exprésala en una frase junto a la decisión. Por ejemplo, «El proveedor puede repetir la entrega aunque ya hayamos confirmado la recepción».
+
+- Lleva la historia del cambio, los tickets, las referencias a decisiones y las explicaciones para el revisor al informe o al PR. Evita las cabeceras que resumen el archivo, el JSDoc que repite cada propiedad y los comentarios que narran los pasos o el título de una prueba.
+- Conserva las licencias, las directivas necesarias, los contratos de API que el tipo no expresa y la documentación que exijan el usuario o el proyecto. Este criterio se aplica incluso sin `CODING_STANDARDS.md` y cede ante instrucciones expresas.
+
+### Comprobar el diff
+
+Al integrar con `dirige` o iniciar `revisa` por separado, el padre recorre los comentarios añadidos por el encargo. Para un solo archivo que se lee completo basta el diff. Si el cambio de código abarca varios archivos o se lee por partes, localiza los candidatos con el [helper](../scripts/patch_signals.py) en cada repositorio afectado.
+
+```sh
+python3 -I <plugin>/scripts/patch_signals.py comments --repo <raíz> --base <base>
+```
+
+Usa el checkout del head revisado. Añade `--uncommitted` para incluir cambios locales y archivos nuevos. Pasa al revisor las ubicaciones que sigan vigentes y reutiliza el mapa solo si cubre el mismo diff.
+
+El campo `comments` agrupa por archivo los números de línea de posibles comentarios. Comprueba cada caso en contexto porque el recuento no indica cuáles sobran. El helper busca líneas completas en extensiones conocidas y puede omitir bloques, docstrings y comentarios al final de línea. Revisa directamente en el diff esos casos y lo que falte por `truncated` o `skipped`. Si falta Python o el checkout, o si falla el comando, usa el diff completo.
+
+- Al integrar, quita los comentarios redundantes del encargo y deja intacto el trabajo ajeno.
+- Al revisar, agrupa las redundancias por patrón en el consolidado. Da un ejemplo `archivo:línea`, explica qué información se repite y propone la corrección mínima. Usa `material: false`, sin `standard` ni comentarios en línea. Si se incumple un requisito o una regla escrita del proyecto, aplica el tratamiento habitual de ese incumplimiento.
+
 ## Formato
 
 ```markdown
@@ -13,7 +35,7 @@ Stack: Python 3.12, FastAPI, SQLAlchemy 2, pytest. Comprobaciones: `make lint`, 
 
 ## Tipos
 - Toda función pública lleva anotaciones de tipo completas. (automatizada: mypy `disallow_untyped_defs`)
-- `Any` explícito solo en adaptadores de terceros, con un comentario que diga por qué.
+- `Any` explícito solo en adaptadores de terceros que carecen de tipos.
 
 ## Errores
 - Los endpoints devuelven errores con `ProblemDetail`; nunca un `dict` armado a mano. Así el cliente tiene un solo formato que interpretar.
