@@ -419,6 +419,23 @@ class ReviewChecksTests(unittest.TestCase):
         rendered = self.cli('render', '--language', 'es', report=report).stdout
         self.assertIn('§ ```Usa ``a`` y *b*```', rendered)
 
+    def test_one_unnecessary_comment_blocks_approval_without_local_standards(self):
+        for depth in ('lite', 'deep'):
+            with self.subTest(depth=depth):
+                report = self.report(depth)
+                report['criteria']['standards'] = {'status': 'not_applicable', 'evidence': 'Sin estándar local.'}
+                report['findings'] = [{'id': 'C1', 'material': True, 'status': 'open', 'path': 'cola.ts', 'line': 5,
+                                       'evidence': 'La prueba de reintentos ya protege el orden descrito.',
+                                       'minimal_fix': 'Eliminar el comentario.'}]
+                self.assertIn('MINIMUMS_CONTRADICTION', self.validate(report, ok=False)['errors'])
+                report['criteria']['requirements'] = {'status': 'not_met', 'evidence': 'Comentario prescindible.'}
+                report['minimums'], report['recommendation'] = 'not_met', 'changes_required'
+                self.assertTrue(self.validate(report)['valid'])
+                rendered = self.cli('render', '--language', 'es', report=report).stdout
+                self.assertIn('cola.ts:5', rendered)
+                self.assertIn('Cambios requeridos', rendered)
+                self.assertIn('| Estándares del proyecto | No aplica', rendered)
+
     def test_standards_axis_is_optional_validated_and_rendered_next_to_requirements(self):
         report = self.report()
         self.assertEqual(self.validate(report), {'valid': True, 'errors': []}, 'reports before 0.26.0 stay valid')

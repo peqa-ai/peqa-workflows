@@ -550,7 +550,7 @@ def outcome(run_dir, work, remote, scenario):
     except (OSError, ValueError):
         state = {}
     # The instrument is this checkout's, whatever plugin version the session ran.
-    scan = subprocess.run([sys.executable, str(BENCH / "patch_signals.py"), "scan", "--repo", str(work),
+    scan = subprocess.run([sys.executable, str(REPO / "scripts/patch_signals.py"), "scan", "--repo", str(work),
                            "--base", "main", "--uncommitted"], capture_output=True, text=True, timeout=120)
     try:
         signals = json.loads(scan.stdout)

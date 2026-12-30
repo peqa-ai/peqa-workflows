@@ -6,7 +6,7 @@ La charla [«All Code Is Slop (Except Mine)»](https://youtu.be/O_zcc6Xl12g) de 
 
 ## Qué se midió
 
-`bench/patch_signals.py` lee solo las líneas que añade un cambio y cuenta cada comentario de línea completa y cada señal de parche.
+[`patch_signals.py scan`](../scripts/patch_signals.py) lee solo las líneas que añade un cambio y cuenta cada comentario de línea completa y cada señal de parche.
 
 **Sesiones ya guardadas, sin costo.** El helper se aplicó al resultado de 54 sesiones reales anteriores de `dirige`, de los escenarios `feature` y `merge-deploy`.
 
@@ -31,12 +31,19 @@ Los pocos comentarios decían lo que el código no puede, por ejemplo «DictWrit
 - Las seis sesiones con el helper lo ejecutaron y no encontró nada.
 - El helper no costó en Opus 5.5. En Fable 5.2 costó unos 0,17 USD más por sesión, con tres muestras.
 
-## Decisión
+## Decisión revisada para 0.34.0
 
-`dirige` no cambia. Con Opus 5.5 y Fable 5.2, en proyectos pequeños y limpios, la conducta que el helper buscaba no aparece, y ejecutarlo en cada encargo cuesta en Fable sin cambiar el resultado. El helper se queda como instrumento del banco: mide sesiones nuevas y ya guardadas.
+La medición de noviembre justificaba dejar el helper en el banco para aquellos proyectos pequeños. En un proyecto real grande, un cambio hecho con `dirige` sí acumuló cabeceras con la historia del cambio, JSDoc que repetía tipos y narración de pruebas. También había advertencias útiles sobre carreras. Contar líneas localiza trabajo para revisar, pero no permite decidir cuáles sobran ni atribuir a `dirige` otros cambios del proyecto.
 
-Estas pruebas no dicen nada de un repositorio grande con deuda acumulada, donde hay más patrones malos que copiar. Si el problema aparece en un proyecto real, la conexión con `dirige` que se midió eran tres frases:
+Ahora [la prohibición de añadir comentarios salvo necesidad excepcional](../references/coding-standards.md#comentarios-en-el-código) llega al autor, a cada hijo y al revisor. El modo `comments` ayuda a recorrer diffs repartidos entre archivos o leídos por partes. El banco conserva `scan` para las demás señales. No se midió el efecto de este cambio sobre la conducta ni el costo en sesiones nuevas.
 
-- En el encargo a cada hijo: sus explicaciones y los atajos que tomó van en su informe, no en comentarios del código.
-- Al integrar: el padre ejecuta el helper sobre el cambio, corrige la causa de cada señal o conserva la línea con su razón, y deja solo los comentarios que dicen lo que el código no puede.
-- En el informe final: las señales que quedan con su razón, y la comprobación (regla de lint, tipo o prueba) que habría detectado lo que hubo que corregir.
+## Casos sintéticos para comprobar las instrucciones
+
+| Situación | Resultado esperado |
+| --- | --- |
+| El padre implementa sin estándar local. Un hijo recibe otra tarea sin historial. | Ambos aplican la prohibición antes de escribir. Las decisiones del encargo van al informe. |
+| Un componente lleva una cabecera histórica, JSDoc por propiedad y una explicación útil de una carrera que una prueba puede reproducir. | Se eliminan los tres tipos de comentario y se protege el comportamiento con la prueba. |
+| Una restricción externa imposible de expresar o comprobar localmente evita una pérdida irreversible de datos. | Se admite la advertencia mínima y se justifica la excepción en el informe. |
+| La prueba anuncia cada clic y el proyecto exige documentar la API pública en el código. | Se retira la narración y se conserva solo la documentación exigida. |
+| Una revisión directa encuentra un solo comentario prescindible sin estándar local. | En `lite` y `deep` se exigen cambios por incumplimiento de requisitos. El criterio de estándares sigue sin aplicar. |
+| El mapa se truncó o el PR solo está disponible como diff. | Se revisan manualmente las partes sin cubrir, incluidos los comentarios al final de línea. El código previo y los cambios ajenos quedan fuera. |

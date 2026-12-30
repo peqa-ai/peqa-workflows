@@ -1,4 +1,5 @@
 """Behavior tests with real temporary Git repositories."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -8,7 +9,7 @@ import tempfile
 import unittest
 
 
-SCRIPT = Path(__file__).resolve().parent / "bench/patch_signals.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts/patch_signals.py"
 
 
 class PatchSignalsTests(unittest.TestCase):
@@ -39,9 +40,9 @@ class PatchSignalsTests(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-qm", message)
 
-    def cli(self, *args, repo=None):
+    def cli(self, *args, repo=None, env=None):
         proc = subprocess.run([sys.executable, str(SCRIPT), *args, "--repo", str(repo or self.repo)],
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, timeout=60, env=env)
         return proc.returncode, proc.stdout, proc.stderr
 
     def scan(self, *args):
@@ -51,6 +52,51 @@ class PatchSignalsTests(unittest.TestCase):
 
     def kinds(self, data):
         return [(item["kind"], item["path"], item["line"]) for item in data["signals"]]
+
+    def comments(self, *args):
+        code, out, err = self.cli("comments", "--base", "main", *args)
+        self.assertEqual((code, err), (0, ""))
+        return json.loads(out)
+
+    def test_comments_locate_redundant_and_useful_text_without_publishing_source(self):
+        self.write("panel.tsx", "/**\n * Muestra el panel.\n */\ninterface Props {\n"
+                               "  /** Etiqueta */\n  etiqueta: string;\n}\n"
+                               "// El proveedor puede repetir una entrega confirmada.\n"
+                               "const vista = <div>\n  {/* Panel */}\n</div>;\n")
+        self.write("panel.test.ts", "// TODO: reemplazar el reloj\n// Abre el panel\nsetTimeout(abrir, 5);\n")
+        self.write("tema.css", "/* Colores */\n:root { --fondo: white; }\n")
+        self.commit()
+        data = self.comments()
+        self.assertEqual(data["comments"], {"panel.tsx": [2, 5, 8, 10], "panel.test.ts": [1, 2], "tema.css": [1]})
+        self.assertEqual(data["comment_lines"], 7)
+        self.assertNotIn("signals", data)
+        self.assertNotIn("Etiqueta", json.dumps(data))
+
+    def test_concurrent_maps_keep_local_files_separate_and_report_skips(self):
+        self.write("src/app.py", "# cabecera previa\nimport time\n\n\ndef listo():\n    # añadido\n    return True\n")
+        self.commit()
+        self.write("nuevo.ts", "// uno\n")
+        self.git("add", "nuevo.ts")
+        self.write("nuevo.ts", "// uno\n// dos\n")
+        self.write("prueba.ts", "// tres\n")
+        self.write("grande.ts", "// " + "a" * (1024 * 1024))
+        with ThreadPoolExecutor(2) as pool:
+            committed = pool.submit(self.comments)
+            local = pool.submit(self.comments, "--uncommitted")
+        self.assertEqual(committed.result()["comments"], {"src/app.py": [6]})
+        self.assertEqual(local.result()["comments"], {"src/app.py": [6], "nuevo.ts": [1, 2], "prueba.ts": [1]})
+        self.assertEqual(local.result()["skipped"], ["grande.ts"])
+
+    def test_comments_cap_locations_without_losing_count(self):
+        self.write("notas.py", "# nota\n" * 2001)
+        data = self.comments("--uncommitted")
+        self.assertEqual(data["comments"]["notas.py"], list(range(1, 2001)))
+        self.assertEqual(data["comment_lines"], 2001)
+        self.assertEqual(data["truncated"], ["COMMENT_LINES"])
+
+    def test_missing_git_is_not_an_empty_comment_map(self):
+        code, out, err = self.cli("comments", "--base", "main", env={**os.environ, "PATH": str(self.root)})
+        self.assertEqual((code, out, json.loads(err)), (2, "", {"error": "GIT_UNAVAILABLE"}))
 
     def test_only_added_whole_line_comments_are_listed(self):
         self.write("src/app.py", "# cabecera previa\nimport time\n\n\ndef listo():\n    # explica lo obvio\n"
@@ -155,6 +201,7 @@ class PatchSignalsTests(unittest.TestCase):
 
     def test_invalid_input_fails_with_a_code(self):
         for args, error in ((["scan", "--base=--output=x"], "BAD_BASE"), (["scan", "--base", "no-existe"], "BAD_BASE"),
+                            (["comments", "--base=--output=x"], "BAD_BASE"), (["comments"], "INVALID_ARGUMENTS"),
                             (["scan"], "INVALID_ARGUMENTS"), (["borrar", "--base", "main"], "INVALID_ARGUMENTS")):
             code, out, err = self.cli(*args)
             self.assertEqual((code, out, json.loads(err)), (2, "", {"error": error}), args)

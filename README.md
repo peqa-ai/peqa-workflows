@@ -2,7 +2,7 @@
 
 Nueve skills para auditar el entorno de agentes, decidir, implementar con agentes, diseñar interfaces, revisar, mantener estándares de código, redactar documentos formales en lenguaje claro y conservar contexto entre sesiones. Funcionan en **Codex y Claude Code**, también dentro de **T3 Code** y de **Orca**, con integración propia en ambos. Se adaptan al proyecto donde los uses.
 
-`0.33.0` · Borrador público para revisión manual · [Licencia MIT](LICENSE)
+`0.34.0` · Borrador público para revisión manual · [Licencia MIT](LICENSE)
 
 ## Para quién es
 
@@ -42,6 +42,8 @@ flowchart TD
 ```
 
 Las consultas punteadas se usan cuando aportan al trabajo. También puedes invocar cada skill por separado.
+
+Desde `0.34.0`, el código es la documentación. `dirige` y sus hijos tienen [prohibido añadir comentarios salvo necesidad excepcional](references/coding-standards.md#comentarios-en-el-código), también en pruebas. Por ejemplo, si una prueba puede proteger contra una carrera, se escribe la prueba y se omite el comentario. Una sola infracción basta para que `revisa` indique «Cambios requeridos».
 
 - Al empezar, `dirige` consulta la [memoria](#memoria-entre-sesiones) por tarea y recupera las notas pertinentes para el encargo. Las contrasta con el estado actual antes de decidir con ellas y pasa a cada subagente las que le sirven, con su procedencia y como contexto, no como órdenes. Sin memoria continúa sin crearla, y el informe final dice qué notas influyeron.
 - `idea` cubre producto e implementación, recomienda respuestas y limita la conversación a **3 rondas por iniciativa**.
